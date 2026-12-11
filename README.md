@@ -107,6 +107,38 @@ known difficult tasks. `router/auto` is virtual: operations that run a session b
 prompt need a concrete model instead. Subagents skip routing and inherit the parent model unless
 their agent or subagent call selects another model.
 
+## Personal instructions wiring
+
+`scripts/wire-personal-instructions.py` makes `~/cloud/config/ai/personal.md` — a stable,
+Nextcloud-synced path on macOS and Ubuntu — part of every detected AI agent's global instructions,
+like a global `AGENTS.md`. It uses each provider's least invasive supported mechanism, so content is
+never duplicated and files managed by other tools (for example `~/.claude/CLAUDE.md` or
+`~/.codex/AGENTS.md`) are never modified:
+
+| Provider          | Mechanism                                                              |
+| ----------------- | ---------------------------------------------------------------------- |
+| Claude Code       | Symlink `~/.claude/rules/personal.md`                                  |
+| OpenCode          | `instructions` entry in `opencode.jsonc`                               |
+| Codex CLI         | `SessionStart` hook in `~/.codex/config.toml` that reads the file live |
+| Junie             | `UserPromptSubmit` hook (once per session) plus a small helper script  |
+| Gemini CLI        | Symlink `~/.gemini/GEMINI.md`, or `@import` if the file already exists |
+| Grok CLI / Cursor | Symlink `~/.grok/AGENTS.md`                                            |
+| Copilot CLI       | Symlink `~/.copilot/instructions/personal.md`                          |
+
+```bash
+python3 scripts/wire-personal-instructions.py --dry-run # show the plan
+python3 scripts/wire-personal-instructions.py             # apply (timestamped backups first)
+python3 scripts/wire-personal-instructions.py --check     # exit non-zero if anything is unwired
+python3 scripts/wire-personal-instructions.py --remove    # undo wiring done by this script
+python3 scripts/wire-personal-instructions.py --copy      # copy for paste-only UIs
+```
+
+Detected providers (binary on `PATH` or config directory present) are wired; others are skipped.
+JSON and TOML edits are atomic and backed up, and re-running the script is always safe. Codex needs
+a one-time `/hooks` review to trust the new hook — Codex skips untrusted hooks. Junie's hook fires
+in the interactive TUI only; batch tasks do not receive the file. Tools without a file mechanism
+(Cursor IDE, JetBrains AI Assistant, desktop apps) can be fed the content via `--copy`.
+
 ## Tools
 
 Pick by goal; paste the prompt file. **More** links to short README notes when they exist (not a
