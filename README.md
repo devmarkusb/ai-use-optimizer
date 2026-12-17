@@ -15,6 +15,8 @@ where helpful. Licensed under the [MIT License](./LICENSE).
 - [Introduction](#introduction)
 - [Development](#development)
 - [OpenCode Auto Model setup](#opencode-auto-model-setup)
+- [Personal instructions wiring](#personal-instructions-wiring)
+- [Local agent provider audit](#local-agent-provider-audit)
 - [Tools](#tools)
 - [Prompt style guide](#prompt-style-guide)
 - [Prompt Style Fit](#prompt-style-fit)
@@ -139,6 +141,32 @@ a one-time `/hooks` review to trust the new hook — Codex skips untrusted hooks
 in the interactive TUI only; batch tasks do not receive the file. Tools without a file mechanism
 (Cursor IDE, JetBrains AI Assistant, desktop apps) can be fed the content via `--copy`.
 
+## Local agent provider audit
+
+`scripts/audit-agent-providers.py` is a read-only, cross-platform (macOS and Ubuntu) health check
+for all detected local AI agent providers (Claude Code, Claude Desktop, Cursor, Junie, OpenCode,
+Codex CLI, Gemini CLI, GitHub Copilot CLI, Grok CLI, and JetBrains IDEs). It uses only the Python
+3.9+ standard library and never prints or emits secrets, tokens, or `env` values.
+
+It checks:
+
+- Personal instructions wiring (delegating to `scripts/wire-personal-instructions.py --check`)
+- MCP server inventory, parity drift, disabled entries, and local stdio binary health
+- JetBrains `options/llm.mcpServers.xml` toggles and live-IDE process warnings (flagging when a
+  running IDE could overwrite XML edits on quit)
+- Broken symlinks across provider config directories and hook executable health (Junie, Claude Code)
+
+```bash
+python3 scripts/audit-agent-providers.py                        # human-readable audit
+python3 scripts/audit-agent-providers.py --canonical cursor     # check MCP parity against Cursor
+python3 scripts/audit-agent-providers.py --strict               # exit non-zero on warnings too
+python3 scripts/audit-agent-providers.py --json                 # machine-readable report (no secrets)
+python3 -m unittest discover -s scripts                         # run script unit tests
+```
+
+Pair it with `prompts/sync-local-agents.md` when you want an agent to triage drift and safely apply
+approved fixes.
+
 ## Tools
 
 Pick by goal; paste the prompt file. **More** links to short README notes when they exist (not a
@@ -169,6 +197,7 @@ second copy of the prompt).
 | Review code architecture for contracts, flows, risks, and unknown boundaries                            | `prompts/explain-code-level-4.md`                                | —                                                               |
 | Write a public walkthrough of a branch and record simplifications found while explaining                | `prompts/explain-code-change-to-public.md`                       | [Explain Code Change to Public](#explain-code-change-to-public) |
 | Add or normalize agent config in an existing repo (`AGENTS.md`, Cursor rules, Claude Code, MCP)         | `prompts/ai-repo-setup.md`                                       | [AI Repo Setup](#ai-repo-setup)                                 |
+| Audit, triage, and safely sync local AI agent providers (MCP, hooks, symlinks, instructions)            | `prompts/sync-local-agents.md`                                   | [Local agent provider audit](#local-agent-provider-audit)       |
 | Bootstrap a new codebase from an empty or nearly empty repo                                             | `prompts/project-start.md`                                       | —                                                               |
 | Communicate through you as a neutral intermediary between two conflicting parties                       | `prompts/conflict-mediation.md`                                  | —                                                               |
 | Sweep and merge green PRs, triage blockers, and update or fix selected PRs across repositories          | `prompts/maintain-my-ci-runs.md`                                 | —                                                               |
