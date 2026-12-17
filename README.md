@@ -164,6 +164,22 @@ python3 scripts/audit-agent-providers.py --json                 # machine-readab
 python3 -m unittest discover -s scripts                         # run script unit tests
 ```
 
+By default, the baseline includes servers enabled by more than half of detected MCP providers.
+Missing configurations count as empty. Parse failures, Grok and JetBrains are excluded.
+
+Reports use aliases such as `server-1` for MCP names. Each alias identifies the same name across
+providers within one run. Aliases can change between runs. To display a known public name, pass
+`--public-server jbcontext`. Repeat the flag for additional public names. Never pass a secret.
+Reports omit hook event names, symlink paths and absolute config roots. The JSON `command` field is
+always null.
+
+JetBrains `ide_process_status` reports `running`, `no_match` or `unknown`. Only a match sets
+`ide_running` to true. Otherwise it is null. A process snapshot cannot confirm that an IDE has
+closed. Use the IDE settings UI or independently confirm closure before editing XML.
+
+On Python 3.9 and 3.10 the Codex check reads simple MCP tables only. Use Python 3.11+ for full TOML
+parsing.
+
 Pair it with `prompts/sync-local-agents.md` when you want an agent to triage drift and safely apply
 approved fixes.
 

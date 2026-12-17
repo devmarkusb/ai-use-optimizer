@@ -10,7 +10,7 @@ import os
 import stat
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +61,185 @@ class TestAuditAgentProviders(unittest.TestCase):
             which=self._which,
             running_processes=procs if procs is not None else [],
         )
+
+    def audit(self, *args):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = MOD.main(["--no-instructions", "--json", *args], env=self._env())
+        return rc, json.loads(buf.getvalue())
+
+    def test_majority_counts_empty_providers_and_reports_drift(self):
+        for name in (".claude", ".cursor", ".gemini", ".junie"):
+            (self.home / name).mkdir()
+        for path in (".claude.json", ".cursor/mcp.json", ".gemini/settings.json"):
+            servers = {"shared": {"command": "uvx"}}
+            if "gemini" not in path:
+                servers["tie"] = {"command": "uvx"}
+            (self.home / path).write_text(json.dumps({"mcpServers": servers}))
+        rc, data = self.audit("--strict", "--public-server", "shared")
+        self.assertEqual(data["baseline_mcp_servers"], ["shared"])
+        self.assertEqual([f["provider"] for f in data["findings"]], ["junie"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.audit("--canonical", "junie")[0], 1)
+
+    def test_malformed_configs_are_isolated(self):
+        (self.home / ".claude.json").write_bytes(b'\xff')
+        (self.home / ".cursor").mkdir()
+        (self.home / ".cursor/mcp.json").write_text('{"mcpServers": []}')
+        (self.home / ".gemini").mkdir()
+        (self.home / ".gemini/settings.json").write_text('{"mcpServers":{"bad":42}}')
+        (self.home / ".codex").mkdir()
+        (self.home / ".codex/config.toml").write_bytes(b'\xff')
+        rc, data = self.audit()
+        self.assertEqual(rc, 1)
+        self.assertEqual(data["summary"]["errors"], 4)
+
+    def test_invalid_command_and_no_command_disclosure(self):
+        servers = {"bad": {"command": "tool --token PRIVATE_VALUE"},
+                   "long": {"command": "/" + "x" * 500},
+                   "null": {"command": "bad\x00name"}}
+        (self.home / ".claude.json").write_text(json.dumps({"mcpServers": servers}))
+        for flags in ([], ["--json"]):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                self.assertEqual(MOD.main(["--no-instructions", *flags], self._env()), 1)
+            self.assertNotIn("PRIVATE_VALUE", buf.getvalue())
+            if flags:
+                self.assertEqual(json.loads(buf.getvalue())["summary"]["errors"], 3)
+
+    def test_dangling_config_and_root_links(self):
+        for name in (".claude.json", ".cursor"):
+            (self.home / name).symlink_to("missing")
+        rc, data = self.audit()
+        self.assertEqual(rc, 1)
+        self.assertEqual({f["provider"] for f in data["findings"]}, {"cursor", "claude"})
+
+    def test_fallback_preserves_quoted_names_and_ends_at_array_table(self):
+        raw = """[mcp_servers."a.b"]
+command = "uvx"
+[[hooks.SessionStart]]
+command = "unrelated"
+"""
+        self.assertEqual(MOD._parse_codex_toml_fallback(raw), {"a.b": {"command": "uvx"}})
+
+    def test_skipped_and_missing_instruction_checker(self):
+        ok, _ = MOD.run_personal_instructions_check(SCRIPT_PATH.parent, None, {"cursor"})
+        self.assertIsNone(ok)
+        ok, _ = MOD.run_personal_instructions_check(self.root, None, {"claude"})
+        self.assertIs(ok, False)
+
+    def test_process_arguments_do_not_imply_running_ide(self):
+        env = self._env(procs=["vim /work/.idea/workspace.xml"])
+        self.assertEqual(MOD._ide_process_status("IntelliJIdea2026.3", env), "no_match")
+
+    def test_unknown_ide_status_is_not_stopped(self):
+        from unittest.mock import patch
+
+        env = self._env()
+        env.running_processes = None
+        with patch.object(MOD.subprocess, "run", side_effect=OSError):
+            self.assertEqual(MOD._ide_process_status("CLion2026.3", env), "unknown")
+            self.assertIsNone(MOD.is_jetbrains_ide_running("CLion2026.3", env))
+        env.running_processes = ["java -Didea.paths.selector=CLion2026.3"]
+        self.assertTrue(MOD.is_jetbrains_ide_running("CLion2026.3", env))
+
+    def test_empty_commands_and_invalid_switches_fail(self):
+        (self.home / ".claude.json").write_text('{"mcpServers":{"bad":{"command":""}}}')
+        (self.xdg / "opencode").mkdir()
+        (self.xdg / "opencode/opencode.json").write_text(
+            '{"mcp":{"bad":{"type":"local","command":[]}}}'
+        )
+        (self.home / ".cursor").mkdir()
+        (self.home / ".cursor/mcp.json").write_text(
+            '{"mcpServers":{"bad":{"command":"uvx","enabled":"false"}}}'
+        )
+        self.assertEqual(self.audit()[1]["summary"]["errors"], 3)
+
+    def test_invalid_scope_cannot_report_success(self):
+        for scope in ("", "curser", "cursor,curser"):
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                self.audit("--only", scope)
+
+    def test_wiring_output_excludes_source_path(self):
+        from unittest.mock import patch
+
+        source = self.root / "PRIVATE_VALUE"
+        source.touch()
+        (self.home / ".claude").mkdir()
+        with patch.dict(os.environ, HOME=str(self.home)):
+            ok, lines = MOD.run_personal_instructions_check(
+                SCRIPT_PATH.parent, str(source), {"claude"}
+            )
+        self.assertFalse(ok)
+        self.assertIn("0/1 detected providers wired", lines)
+        self.assertNotIn("PRIVATE_VALUE", str(lines))
+
+    def test_only_limits_directory_access(self):
+        from unittest.mock import patch
+
+        (self.home / ".cursor").mkdir()
+        (self.xdg / "JetBrains").mkdir()
+        with patch.object(Path, "iterdir", side_effect=PermissionError) as listing:
+            self.assertEqual(self.audit("--only", "claude")[0], 0)
+            listing.assert_not_called()
+            self.assertEqual(self.audit("--only", "jetbrains")[0], 1)
+
+    def test_unverified_transport_and_empty_hook(self):
+        (self.home / ".claude.json").write_text('{"mcpServers":{"unknown":{}}}')
+        self.assertEqual(self.audit("--strict")[1]["summary"]["warnings"], 1)
+        (self.home / ".claude").mkdir()
+        (self.home / ".claude/settings.json").write_text(
+            '{"hooks":{"Start":[{"hooks":[{"type":"command","command":""}]}]}}'
+        )
+        self.assertEqual(self.audit()[1]["summary"]["errors"], 1)
+
+    def test_private_labels_are_aliased_before_findings_and_parity(self):
+        secret = "PRIVATE_VALUE"
+        self.home = self.home / secret
+        self.xdg = self.xdg / secret
+        (self.home / ".claude").mkdir(parents=True)
+        (self.home / ".cursor").mkdir()
+        (self.home / ".cursor" / secret).symlink_to("missing")
+        (self.home / ".claude/settings.json").write_text(json.dumps({
+            "hooks": {secret: [{"hooks": [{"type": "command", "command": "missing"}]}]}
+        }))
+        config = json.dumps({"mcpServers": {
+            secret: {"command": "missing"}, "safe": {"command": "uvx"},
+            "server-1": {"command": "uvx"},
+        }})
+        for path in (".claude.json", ".cursor/mcp.json"):
+            (self.home / path).write_text(config)
+        options = self.xdg / "JetBrains" / secret / "options"
+        options.mkdir(parents=True)
+        (options / "llm.mcpServers.xml").write_text(
+            f'<app><McpServerConfigurationProperties><option name="name" value="{secret}"/>'
+            '</McpServerConfigurationProperties></app>'
+        )
+        for flags in ([], ["--json"]):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                MOD.main(["--no-instructions", *flags], self._env())
+            self.assertNotIn(secret, buf.getvalue())
+            if flags:
+                data = json.loads(buf.getvalue())
+                self.assertEqual(len(set(data["baseline_mcp_servers"])), 3)
+                alias = data["providers"][-1]["mcp_servers"][0]["name"]
+                self.assertIn(alias, data["baseline_mcp_servers"])
+                self.assertTrue(any(alias in f["message"] for f in data["findings"]))
+        data = self.audit("--public-server", "safe", "--public-server", "server-1")[1]
+        self.assertIn("safe", data["baseline_mcp_servers"])
+        self.assertEqual(len(set(data["baseline_mcp_servers"])), 3)
+
+    def test_no_process_match_does_not_confirm_closure(self):
+        options = self.xdg / "JetBrains/CLion2026.3/options"
+        options.mkdir(parents=True)
+        (options / "llm.mcpServers.xml").write_text("<app/>")
+        report = self.audit()[1]["providers"][0]
+        self.assertIsNone(report["ide_running"])
+        self.assertEqual(report["ide_process_status"], "no_match")
+        for proc in ("java -Didea.platform.prefix=CLion com.intellij.idea.Main",
+                     "/opt/clion/bin/clion.sh", "java -Didea.paths.selector=CLion2026.3"):
+            self.assertTrue(MOD.is_jetbrains_ide_running("CLion2026.3", self._env(procs=[proc])))
 
     def test_ubuntu_healthy_stack_and_secret_redaction(self) -> None:
         secret = "SUPER_SECRET_TOKEN_DO_NOT_LEAK_98765"
@@ -163,7 +342,10 @@ args = ["mcp"]
 
         buf_json = io.StringIO()
         with redirect_stdout(buf_json):
-            rc_json = MOD.main(["--no-instructions", "--json"], env=env)
+            rc_json = MOD.main(
+                ["--no-instructions", "--json", "--public-server", "jbcontext",
+                 "--public-server", "mcp-atlassian"], env=env
+            )
         json_out = buf_json.getvalue()
         self.assertEqual(rc_json, 0)
         self.assertNotIn(secret, json_out)
@@ -199,7 +381,7 @@ args = ["mcp"]
         env = self._env(system="Darwin", procs=["/Applications/CLion.app/Contents/MacOS/clion"])
         buf = io.StringIO()
         with redirect_stdout(buf):
-            rc = MOD.main(["--no-instructions"], env=env)
+            rc = MOD.main(["--no-instructions", "--public-server", "mcp-atlassian"], env=env)
         out = buf.getvalue()
         self.assertEqual(rc, 1)
         self.assertIn("[IDE RUNNING]", out)

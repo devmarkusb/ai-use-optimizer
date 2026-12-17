@@ -25,7 +25,8 @@ schemas and can drift after tool upgrades, IDE restarts, or manual edits.
 Optional parameters (omit if not needed):
 
 - Canonical MCP provider: `<CANONICAL_PROVIDER>` (for example `cursor` or `claude`; if omitted, use
-  the majority of detected providers as baseline).
+  servers enabled by more than half of detected MCP providers with readable inventories. Count
+  missing configs as empty and exclude parse failures, Grok and JetBrains).
 - Personal instructions source: `<PERSONAL_INSTRUCTIONS_PATH>` (default
   `~/cloud/config/ai/personal.md`).
 - Scope filter: `<PROVIDERS>` (comma-separated subset, or all detected providers if omitted).
@@ -50,6 +51,12 @@ Optional parameters (omit if not needed):
 
    Pass `--canonical <CANONICAL_PROVIDER>`, `--source <PERSONAL_INSTRUCTIONS_PATH>`, or
    `--only <PROVIDERS>` when specified.
+
+1. Treat the report as a starting point. Check skipped providers and unsupported hook forms
+   manually. Compare command definitions locally for shared names without printing their contents.
+   Keep the default server aliases unless the user identifies specific public names. Resolve aliases
+   locally in memory and verify the target before applying a change. Never rely on alias numbers
+   across runs. If a target cannot be identified safely, leave it for manual review.
 
 1. If the script is not available, inspect detected providers manually across macOS and Ubuntu:
 
@@ -89,8 +96,9 @@ Optional parameters (omit if not needed):
    - **Warning (drift / manual follow-up):** MCP servers present in the baseline or canonical
      provider but missing in another detected provider, disabled non-JetBrains MCP servers,
      providers needing manual UI action (for example Codex `/hooks` trust or IDE MCP settings).
-   - **Live-IDE hazard:** any JetBrains IDE currently running whose `llm.mcpServers.xml` needs
-     changes. JetBrains IDEs can overwrite `llm.mcpServers.xml` with in-memory state on quit.
+   - **Live-IDE hazard:** any proposed XML change while the IDE is running or closure is
+     unconfirmed. Both `no_match` and `unknown` leave closure unconfirmed. JetBrains IDEs can
+     overwrite `llm.mcpServers.xml` with in-memory state on quit.
 1. Present the triage table and proposed minimal fix plan.
 1. **STOP HERE:** Ask the user which fixes to apply. Do not edit, symlink, or delete any file until
    the user explicitly approves.
@@ -101,23 +109,26 @@ For each user-approved item:
 
 1. **Back up first:** create a timestamped backup before modifying any existing config file, and
    write atomically (temp file + rename) preserving file permissions.
-1. **Use existing repo scripts when applicable:** run `scripts/wire-personal-instructions.py`
-   (previewing with `--dry-run` first) instead of hand-editing instruction wiring.
+1. **Use existing repo scripts when applicable:** run `scripts/wire-personal-instructions.py` with
+   `--only` limited to approved wiring providers and the original `--source` if specified. Preview
+   with `--dry-run` using the same options and stop if any change exceeds approval.
 1. **Respect provider schemas:** preserve unrelated keys, comments where possible, and each
    provider's exact schema (`mcpServers` JSON vs OpenCode `mcp` vs Codex TOML `[mcp_servers.<name>]`
    vs JetBrains `llm.mcpServers.xml`).
-1. **Respect JetBrains live-IDE hazard:** never edit `llm.mcpServers.xml` while the matching
-   JetBrains IDE is running unless the user explicitly accepts the overwrite-on-quit risk. Prefer
-   either quitting the IDE first or toggling the server inside the IDE's MCP settings UI, then
-   re-verifying after restart.
+1. **Respect JetBrains live-IDE hazard:** use the IDE's MCP settings UI for a running IDE. Before
+   editing `llm.mcpServers.xml` directly, independently confirm that the matching IDE finished
+   quitting, for example by observing its exit or asking the user to confirm closure. Recheck
+   immediately before writing. A negative process search alone cannot establish closure. If a
+   matching process is present or closure remains uncertain, leave XML untouched and report the
+   manual step. Re-verify after restart.
 1. **Never fabricate credentials:** if syncing an MCP server that requires `env` secrets, copy the
    server block directly from the user's chosen local canonical config file on disk without printing
    secret values to chat or logs.
 
 ### Step 4: Post-sync verification
 
-1. Re-run `python3 scripts/audit-agent-providers.py` (and
-   `python3 scripts/wire-personal-instructions.py --check` if relevant).
+1. Repeat the Step 1 audit with the same scope, canonical provider and instructions source. Use the
+   same manual checks if the script is unavailable.
 1. Confirm valid JSON/JSONC, TOML, and XML syntax for every modified file.
 1. Report the final state and explicitly list any manual post-restart checks remaining (for example
    restarting a JetBrains IDE and confirming `enabled="true"` persisted, or running `/hooks` in
@@ -148,8 +159,8 @@ For each user-approved item:
 
 - **Host:** OS (`macOS` / `Ubuntu`) and detected providers
 - **Personal instructions:** wired count and any unwired providers
-- **MCP parity matrix:** provider vs configured MCP servers (names, enabled/disabled, binary status
-  only — zero secrets)
+- **MCP parity matrix:** provider vs configured MCP servers (aliases or public names,
+  enabled/disabled, binary status only — zero secrets)
 - **Triage table:**
 
 | Severity | Category | Provider | Finding | Proposed Fix |
@@ -160,7 +171,7 @@ Followed by the interactive confirmation prompt.
 
 ### Step 3 & 4: Execution & verification summary
 
-- **Changes applied:** file paths, backup names, and what changed
+- **Changes applied:** sanitized paths, safe backup identifiers, and what changed
 - **Verification result:** output summary from re-running the audit
 - **Manual follow-ups:** IDE restarts, UI toggles, or hook trust steps still required
 

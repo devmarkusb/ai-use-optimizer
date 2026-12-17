@@ -132,20 +132,23 @@ class Env:
             return jsonc_path
         return json_path
 
-    def get_running_processes(self) -> list[str]:
+    def get_running_processes(self) -> Optional[list[str]]:
         if self.running_processes is not None:
             return self.running_processes
         try:
             proc = subprocess.run(
-                ["ps", "-eo", "comm=,args="],
+                ["ps", "-ww", "-eo", "comm=,args="],
                 capture_output=True,
                 text=True,
+                errors="replace",
                 timeout=3,
                 check=False,
             )
+            if proc.returncode or not proc.stdout.strip():
+                return None
             lines = [line.strip().lower() for line in proc.stdout.splitlines() if line.strip()]
         except (OSError, subprocess.SubprocessError):
-            lines = []
+            return None
         self.running_processes = lines
         return lines
 
@@ -174,6 +177,7 @@ class ProviderReport:
     mcp_servers: list[McpServerInfo] = field(default_factory=list)
     parse_error: Optional[str] = None
     ide_running: Optional[bool] = None
+    ide_process_status: Optional[str] = None
 
 
 @dataclass
@@ -285,14 +289,12 @@ def strip_jsonc(text: str) -> str:
 def load_json_file(path: Path) -> dict[str, Any]:
     try:
         raw = path.read_text(encoding="utf-8-sig")
-    except OSError as error:
-        raise ParseError(f"cannot read file: {error}") from error
-    if not raw.strip():
-        return {}
+    except (OSError, UnicodeError) as error:
+        raise ParseError("cannot read UTF-8 config") from error
     try:
         parsed = json.loads(strip_jsonc(raw))
-    except (json.JSONDecodeError, ParseError) as error:
-        raise ParseError(str(error)) from error
+    except (ValueError, RecursionError) as error:
+        raise ParseError("invalid JSON") from error
     if not isinstance(parsed, dict):
         raise ParseError("top-level JSON value must be an object")
     return parsed
@@ -311,20 +313,20 @@ def _parse_codex_toml_fallback(text: str) -> dict[str, dict[str, Any]]:
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
+        if stripped.startswith("[["):
+            current_server = None
+            continue
         header_match = header_re.match(line)
         if header_match:
             section = header_match.group(1).strip()
             if section.startswith("mcp_servers."):
                 rest = section[len("mcp_servers.") :]
-                parts = [p.strip().strip('"').strip("'") for p in rest.split(".")]
-                name = parts[0]
-                if name:
-                    servers.setdefault(name, {})
-                    current_server = name
-                    in_subtable = len(parts) > 1
-                else:
-                    current_server = None
-                    in_subtable = False
+                match = re.fullmatch(r"""("[^"]+"|'[^']+'|[\w-]+)\s*(\..+)?""", rest)
+                if not match:
+                    raise ParseError("unsupported MCP table name")
+                current_server = match[1].strip('"').strip("'")
+                servers.setdefault(current_server, {})
+                in_subtable = bool(match[2])
             else:
                 current_server = None
                 in_subtable = False
@@ -360,27 +362,24 @@ def _parse_codex_toml_fallback(text: str) -> dict[str, dict[str, Any]]:
 def load_codex_mcp_servers(path: Path) -> dict[str, dict[str, Any]]:
     try:
         raw = path.read_text(encoding="utf-8")
-    except OSError as error:
-        raise ParseError(f"cannot read file: {error}") from error
+    except (OSError, UnicodeError) as error:
+        raise ParseError("cannot read UTF-8 config") from error
     if not raw.strip():
         return {}
     if tomllib is not None:
         try:
             data = tomllib.loads(raw)
         except Exception as error:  # tomllib.TOMLDecodeError
-            raise ParseError(str(error)) from error
-        mcp = data.get("mcp_servers")
-        if not isinstance(mcp, dict):
-            return {}
-        return {k: v for k, v in mcp.items() if isinstance(v, dict)}
+            raise ParseError("invalid TOML") from error
+        return data.get("mcp_servers", {})
     return _parse_codex_toml_fallback(raw)
 
 
 def load_jetbrains_mcp_xml(path: Path) -> list[McpServerInfo]:
     try:
         tree = ET.parse(path)
-    except (ET.ParseError, OSError) as error:
-        raise ParseError(f"cannot parse XML: {error}") from error
+    except (ET.ParseError, OSError, LookupError, ValueError) as error:
+        raise ParseError("cannot parse XML") from error
     root = tree.getroot()
     servers: list[McpServerInfo] = []
     for props in root.findall(".//McpServerConfigurationProperties"):
@@ -394,6 +393,10 @@ def load_jetbrains_mcp_xml(path: Path) -> list[McpServerInfo]:
         if not name:
             continue
         enabled_raw = options.get("enabled", "true").strip().lower()
+        if enabled_raw not in ("true", "false"):
+            raise ParseError("expected boolean JetBrains MCP switch")
+        if not name.isprintable() or "://" in name:
+            raise ParseError("invalid MCP server name")
         enabled = enabled_raw != "false"
         servers.append(
             McpServerInfo(
@@ -410,63 +413,84 @@ def load_jetbrains_mcp_xml(path: Path) -> list[McpServerInfo]:
 
 def check_command_executable(command: str, env: Env) -> tuple[bool, str]:
     """Verify whether a stdio MCP server command resolves to an executable."""
+    # Commands and resolved paths can contain inline credentials. Report status only.
+    if not command or "\x00" in command:
+        return False, "invalid executable name"
     expanded = command.replace("$HOME", str(env.home)).replace("${HOME}", str(env.home))
-    if expanded.startswith("~"):
+    if expanded.startswith("~/"):
         expanded = str(env.home) + expanded[1:]
-
-    if os.sep in expanded or "/" in expanded:
-        target = Path(expanded)
-        if not target.exists():
-            return False, f"not found: {expanded}"
-        if target.is_dir():
-            return False, f"is a directory: {expanded}"
-        if not os.access(target, os.X_OK):
-            return False, f"not executable: {expanded}"
-        return True, str(target)
-
-    resolved = env.which(expanded)
-    if resolved is None:
-        return False, f"not on PATH: {expanded}"
-    return True, resolved
+    try:
+        if "/" in expanded:
+            target = Path(expanded)
+            if not target.is_file() or not os.access(target, os.X_OK):
+                return False, "missing or not executable"
+        elif env.which(expanded) is None:
+            return False, "not on PATH"
+    except (OSError, ValueError):
+        return False, "invalid executable path"
+    return True, "executable"
 
 
-def is_jetbrains_ide_running(ide_dir_name: str, env: Env) -> bool:
-    """Best-effort check whether the JetBrains IDE matching ide_dir_name is running."""
+def _ide_process_status(ide_dir_name: str, env: Env) -> str:
+    """A process snapshot can establish a match, never that XML is safe to edit."""
     lower = ide_dir_name.lower()
     hints: tuple[str, ...] = ()
     for prefix, patterns in JETBRAINS_PROCESS_HINTS.items():
         if lower.startswith(prefix):
             hints = patterns
             break
-    if not hints:
-        return False
-    for proc_line in env.get_running_processes():
-        if any(hint in proc_line for hint in hints):
-            return True
-    return False
+    processes = env.get_running_processes()
+    if processes is None:
+        return "unknown"
+    for proc_line in processes:
+        line = proc_line.strip().lower()
+        if not line:
+            continue
+        executable = Path(line.split(maxsplit=1)[0]).name
+        if (
+            executable.removesuffix(".sh").removesuffix("64") in hints
+            or any(f"-didea.platform.prefix={hint}" in line for hint in hints)
+            or any(f"/contents/macos/{hint}" in line for hint in hints)
+            or f"-didea.paths.selector={lower}" in line
+        ):
+            return "running"
+    return "no_match" if hints else "unknown"
+
+
+def is_jetbrains_ide_running(ide_dir_name: str, env: Env) -> Optional[bool]:
+    return True if _ide_process_status(ide_dir_name, env) == "running" else None
 
 
 # --- Provider inspection ---------------------------------------------------
 
 
+def _server_table(value: Any) -> dict[str, dict[str, Any]]:
+    if not isinstance(value, dict) or any(not isinstance(v, dict) for v in value.values()):
+        raise ParseError("expected an object mapping MCP names to server configurations")
+    for name, cfg in value.items():
+        if not name.isprintable() or "://" in name:
+            raise ParseError("invalid MCP server name")
+        for key in ("enabled", "disabled"):
+            if key in cfg and not isinstance(cfg[key], bool):
+                raise ParseError("expected boolean MCP switch")
+    return value
+
+
 def _extract_standard_mcp(raw_servers: Any, env: Env) -> list[McpServerInfo]:
-    if not isinstance(raw_servers, dict):
-        return []
     result: list[McpServerInfo] = []
-    for name, cfg in sorted(raw_servers.items()):
-        if not isinstance(cfg, dict):
-            continue
+    for name, cfg in sorted(_server_table(raw_servers).items()):
         enabled = cfg.get("enabled", True) is not False and cfg.get("disabled", False) is not True
         command = cfg.get("command")
         url = cfg.get("url") or cfg.get("serverUrl") or cfg.get("httpUrl")
-        if isinstance(command, str) and command.strip():
+        if "command" in cfg and (not isinstance(command, str) or not command.strip()):
+            raise ParseError("expected a nonempty MCP command")
+        if isinstance(command, str):
             ok, detail = check_command_executable(command.strip(), env)
             result.append(
                 McpServerInfo(
                     name=name,
                     enabled=enabled,
                     transport="stdio",
-                    command=command.strip(),
                     command_ok=ok,
                     command_detail=detail,
                 )
@@ -479,36 +503,22 @@ def _extract_standard_mcp(raw_servers: Any, env: Env) -> list[McpServerInfo]:
 
 
 def _extract_opencode_mcp(raw_servers: Any, env: Env) -> list[McpServerInfo]:
-    if not isinstance(raw_servers, dict):
-        return []
     result: list[McpServerInfo] = []
-    for name, cfg in sorted(raw_servers.items()):
-        if not isinstance(cfg, dict):
-            continue
+    for name, cfg in sorted(_server_table(raw_servers).items()):
         enabled = cfg.get("enabled", True) is not False
         mcp_type = str(cfg.get("type", "")).lower()
         cmd = cfg.get("command")
-        if isinstance(cmd, list) and cmd and isinstance(cmd[0], str):
-            executable = cmd[0].strip()
-            ok, detail = check_command_executable(executable, env)
-            result.append(
-                McpServerInfo(
-                    name=name,
-                    enabled=enabled,
-                    transport="stdio",
-                    command=executable,
-                    command_ok=ok,
-                    command_detail=detail,
-                )
-            )
-        elif isinstance(cmd, str) and cmd.strip():
+        if isinstance(cmd, list):
+            cmd = cmd[0] if cmd else None
+        if "command" in cfg or mcp_type == "local":
+            if not isinstance(cmd, str) or not cmd.strip():
+                raise ParseError("expected a nonempty local MCP command")
             ok, detail = check_command_executable(cmd.strip(), env)
             result.append(
                 McpServerInfo(
                     name=name,
                     enabled=enabled,
                     transport="stdio",
-                    command=cmd.strip(),
                     command_ok=ok,
                     command_detail=detail,
                 )
@@ -520,17 +530,24 @@ def _extract_opencode_mcp(raw_servers: Any, env: Env) -> list[McpServerInfo]:
     return result
 
 
+def _selected(pid: str, only: Optional[set[str]]) -> bool:
+    return only is None or pid in only or ("jetbrains" in only and pid.startswith("jetbrains:"))
+
+
+def _jetbrains_dirs(env: Env, only: Optional[set[str]]) -> list[Path]:
+    if only is not None and not any(p == "jetbrains" or p.startswith("jetbrains:") for p in only):
+        return []
+    root = env.jetbrains_root()
+    if not root.is_dir():
+        return []
+    return [p for p in sorted(root.iterdir()) if _selected(f"jetbrains:{p.name}", only)]
+
+
 def detect_and_inspect_providers(env: Env, only: Optional[set[str]] = None) -> list[ProviderReport]:
     reports: list[ProviderReport] = []
 
     def want(pid: str) -> bool:
-        if only is None:
-            return True
-        if pid in only:
-            return True
-        if "jetbrains" in only and pid.startswith("jetbrains:"):
-            return True
-        return False
+        return _selected(pid, only)
 
     # 1. Claude Code
     if want("claude"):
@@ -545,7 +562,7 @@ def detect_and_inspect_providers(env: Env, only: Optional[set[str]] = None) -> l
             if cfg_path.exists():
                 try:
                     data = load_json_file(cfg_path)
-                    rep.mcp_servers = _extract_standard_mcp(data.get("mcpServers"), env)
+                    rep.mcp_servers = _extract_standard_mcp(data.get("mcpServers", {}), env)
                 except ParseError as err:
                     rep.parse_error = str(err)
             reports.append(rep)
@@ -563,7 +580,7 @@ def detect_and_inspect_providers(env: Env, only: Optional[set[str]] = None) -> l
             if cfg_path.exists():
                 try:
                     data = load_json_file(cfg_path)
-                    rep.mcp_servers = _extract_standard_mcp(data.get("mcpServers"), env)
+                    rep.mcp_servers = _extract_standard_mcp(data.get("mcpServers", {}), env)
                 except ParseError as err:
                     rep.parse_error = str(err)
             reports.append(rep)
@@ -581,7 +598,7 @@ def detect_and_inspect_providers(env: Env, only: Optional[set[str]] = None) -> l
             if cfg_path.exists():
                 try:
                     data = load_json_file(cfg_path)
-                    rep.mcp_servers = _extract_standard_mcp(data.get("mcpServers"), env)
+                    rep.mcp_servers = _extract_standard_mcp(data.get("mcpServers", {}), env)
                 except ParseError as err:
                     rep.parse_error = str(err)
             reports.append(rep)
@@ -599,7 +616,7 @@ def detect_and_inspect_providers(env: Env, only: Optional[set[str]] = None) -> l
             if cfg_path.exists():
                 try:
                     data = load_json_file(cfg_path)
-                    rep.mcp_servers = _extract_standard_mcp(data.get("mcpServers"), env)
+                    rep.mcp_servers = _extract_standard_mcp(data.get("mcpServers", {}), env)
                 except ParseError as err:
                     rep.parse_error = str(err)
             reports.append(rep)
@@ -617,7 +634,7 @@ def detect_and_inspect_providers(env: Env, only: Optional[set[str]] = None) -> l
             if cfg_path.exists():
                 try:
                     data = load_json_file(cfg_path)
-                    rep.mcp_servers = _extract_opencode_mcp(data.get("mcp"), env)
+                    rep.mcp_servers = _extract_opencode_mcp(data.get("mcp", {}), env)
                 except ParseError as err:
                     rep.parse_error = str(err)
             reports.append(rep)
@@ -653,7 +670,7 @@ def detect_and_inspect_providers(env: Env, only: Optional[set[str]] = None) -> l
             if cfg_path.exists():
                 try:
                     data = load_json_file(cfg_path)
-                    rep.mcp_servers = _extract_standard_mcp(data.get("mcpServers"), env)
+                    rep.mcp_servers = _extract_standard_mcp(data.get("mcpServers", {}), env)
                 except ParseError as err:
                     rep.parse_error = str(err)
             reports.append(rep)
@@ -671,7 +688,7 @@ def detect_and_inspect_providers(env: Env, only: Optional[set[str]] = None) -> l
             if cfg_path.exists():
                 try:
                     data = load_json_file(cfg_path)
-                    rep.mcp_servers = _extract_standard_mcp(data.get("mcpServers"), env)
+                    rep.mcp_servers = _extract_standard_mcp(data.get("mcpServers", {}), env)
                 except ParseError as err:
                     rep.parse_error = str(err)
             reports.append(rep)
@@ -689,40 +706,49 @@ def detect_and_inspect_providers(env: Env, only: Optional[set[str]] = None) -> l
             )
 
     # 10. JetBrains IDEs
-    jb_root = env.jetbrains_root()
-    if jb_root.is_dir():
-        for ide_dir in sorted(jb_root.iterdir()):
-            if not ide_dir.is_dir():
-                continue
-            xml_path = ide_dir / "options" / "llm.mcpServers.xml"
-            if not xml_path.exists():
-                continue
-            pid = f"jetbrains:{ide_dir.name}"
-            if not want(pid):
-                continue
-            rep = ProviderReport(
-                id=pid,
-                kind="jetbrains",
-                config_path=str(xml_path),
-                config_exists=True,
-                ide_running=is_jetbrains_ide_running(ide_dir.name, env),
-            )
-            try:
-                rep.mcp_servers = load_jetbrains_mcp_xml(xml_path)
-            except ParseError as err:
-                rep.parse_error = str(err)
-            reports.append(rep)
-
+    try:
+        ide_dirs = _jetbrains_dirs(env, only)
+    except OSError:
+        reports.append(ProviderReport(
+            id="jetbrains", kind="jetbrains", config_path=str(env.jetbrains_root()),
+            parse_error="cannot list IDE directories",
+        ))
+        return reports
+    for ide_dir in ide_dirs:
+        if not ide_dir.is_dir():
+            continue
+        xml_path = ide_dir / "options" / "llm.mcpServers.xml"
+        if not xml_path.exists():
+            continue
+        pid = f"jetbrains:{ide_dir.name}"
+        status = _ide_process_status(ide_dir.name, env)
+        rep = ProviderReport(
+            id=pid,
+            kind="jetbrains",
+            config_path=str(xml_path),
+            config_exists=True,
+            ide_running=True if status == "running" else None,
+            ide_process_status=status,
+        )
+        try:
+            rep.mcp_servers = load_jetbrains_mcp_xml(xml_path)
+        except ParseError as err:
+            rep.parse_error = str(err)
+        reports.append(rep)
     return reports
 
 
 # --- Symlink, hook, and personal-instructions audits -----------------------
 
 
-def scan_broken_symlinks(env: Env, max_depth: int = 4) -> list[tuple[str, Path, str]]:
-    """Return list of (provider_label, link_path, raw_target) for broken symlinks."""
+def scan_broken_symlinks(
+    env: Env, max_depth: int = 4, only: Optional[set[str]] = None
+) -> list[tuple[str, Path]]:
+    """Return list of (provider_label, link_path) for broken symlinks."""
     roots: list[tuple[str, Path]] = [
         ("claude", env.home / ".claude"),
+        ("claude", env.home / ".claude.json"),
+        ("claude-desktop", env.claude_desktop_config().parent),
         ("cursor", env.home / ".cursor"),
         ("junie", env.home / ".junie"),
         ("codex", env.home / ".codex"),
@@ -732,18 +758,20 @@ def scan_broken_symlinks(env: Env, max_depth: int = 4) -> list[tuple[str, Path, 
         ("agents", env.home / ".agents"),
         ("opencode", env.xdg_config_home / "opencode"),
     ]
-    jb_root = env.jetbrains_root()
-    if jb_root.is_dir():
-        for ide_dir in sorted(jb_root.iterdir()):
-            options_dir = ide_dir / "options"
-            if options_dir.is_dir():
-                roots.append((f"jetbrains:{ide_dir.name}", options_dir))
+    try:
+        for ide_dir in _jetbrains_dirs(env, only):
+            roots.append((f"jetbrains:{ide_dir.name}", ide_dir / "options"))
+    except OSError:
+        pass  # Provider discovery reports inaccessible IDE directories.
 
-    broken: list[tuple[str, Path, str]] = []
+    broken: list[tuple[str, Path]] = []
     for label, root in roots:
-        if not root.exists():
+        if not _selected(label, only):
             continue
-        _walk_symlinks(label, root, 0, max_depth, broken)
+        if root.is_symlink() and not root.exists():
+            broken.append((label, root))
+        elif root.is_dir():
+            _walk_symlinks(label, root, 0, max_depth, broken)
     return broken
 
 
@@ -752,7 +780,7 @@ def _walk_symlinks(
     directory: Path,
     depth: int,
     max_depth: int,
-    broken: list[tuple[str, Path, str]],
+    broken: list[tuple[str, Path]],
 ) -> None:
     if depth > max_depth:
         return
@@ -763,11 +791,7 @@ def _walk_symlinks(
     for entry in entries:
         if entry.is_symlink():
             if not entry.exists():
-                try:
-                    raw_target = os.readlink(entry)
-                except OSError:
-                    raw_target = "<unreadable>"
-                broken.append((label, entry, raw_target))
+                broken.append((label, entry))
             continue
         if entry.is_dir() and entry.name not in SKIP_SYMLINK_DIRS:
             _walk_symlinks(label, entry, depth + 1, max_depth, broken)
@@ -839,13 +863,13 @@ def audit_hooks(env: Env, only: Optional[set[str]] = None) -> list[Finding]:
             data = load_json_file(path)
         except ParseError as err:
             findings.append(
-                Finding("error", "parse", provider, f"cannot parse {path}: {err}")
+                Finding("error", "parse", provider, f"cannot parse hook config: {err}")
             )
             continue
         hooks = data.get("hooks")
         if not isinstance(hooks, dict):
             continue
-        for event_name, groups in hooks.items():
+        for groups in hooks.values():
             if not isinstance(groups, list):
                 continue
             for group in groups:
@@ -859,6 +883,7 @@ def audit_hooks(env: Env, only: Optional[set[str]] = None) -> list[Finding]:
                         continue
                     cmd = hook.get("command")
                     if not isinstance(cmd, str) or not cmd.strip():
+                        findings.append(Finding("error", "hook", provider, "invalid hook command"))
                         continue
                     executable = _extract_hook_executable(cmd)
                     if not executable:
@@ -870,7 +895,7 @@ def audit_hooks(env: Env, only: Optional[set[str]] = None) -> list[Finding]:
                                 "error",
                                 "hook",
                                 provider,
-                                f"{event_name} hook command failed check ({detail})",
+                                f"hook command failed check ({detail})",
                             )
                         )
     return findings
@@ -883,8 +908,6 @@ def run_personal_instructions_check(
 ) -> tuple[Optional[bool], list[str]]:
     """Run sibling wire-personal-instructions.py --check if present."""
     wire_script = script_dir / "wire-personal-instructions.py"
-    if not wire_script.exists():
-        return None, ["wire-personal-instructions.py not found alongside this script"]
 
     cmd = [sys.executable, str(wire_script), "--check"]
     if source:
@@ -892,15 +915,28 @@ def run_personal_instructions_check(
     if only is not None:
         wire_subset = sorted(only & WIRE_KNOWN_PROVIDERS)
         if not wire_subset:
-            return True, ["skipped (no personal-instructions providers in --only)"]
+            return None, ["skipped (no personal-instructions providers in --only)"]
         cmd.extend(["--only", ",".join(wire_subset)])
+    if not wire_script.exists():
+        return False, ["error: missing wire-personal-instructions.py"]
 
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15, check=False)
-    except (OSError, subprocess.SubprocessError) as err:
-        return False, [f"failed to run wire-personal-instructions.py: {err}"]
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return False, ["error: failed to run wire-personal-instructions.py"]
 
-    lines = [line.rstrip() for line in (proc.stdout + "\n" + proc.stderr).splitlines() if line.strip()]
+    # Do not forward arbitrary config diagnostics or source paths.
+    lines = []
+    for line in proc.stdout.splitlines():
+        provider, _, status = line.strip().partition(" ")
+        if provider in WIRE_KNOWN_PROVIDERS:
+            state = "ok" if status.strip().startswith("ok (") else "not wired or check failed"
+            lines.append(f"{provider}: {state}")
+        elif re.fullmatch(r"\d+/\d+ detected providers wired", line):
+            lines.append(line)
+    if proc.returncode and not lines:
+        lines.append("error: source not found" if "error: source not found:" in proc.stderr
+                     else "error: personal instructions check failed")
     return proc.returncode == 0, lines
 
 
@@ -909,7 +945,7 @@ def run_personal_instructions_check(
 
 def evaluate_findings(
     reports: list[ProviderReport],
-    broken_symlinks: list[tuple[str, Path, str]],
+    broken_symlinks: list[tuple[str, Path]],
     hook_findings: list[Finding],
     instructions_ok: Optional[bool],
     instructions_lines: list[str],
@@ -928,6 +964,11 @@ def evaluate_findings(
 
     # 2. Parse errors, binary health, and disabled servers
     for rep in reports:
+        if rep.kind == "jetbrains" and rep.ide_process_status == "unknown" and not rep.parse_error:
+            findings.append(Finding(
+                "warning", "jetbrains", rep.id,
+                "IDE status unknown. Verify the IDE is closed before editing XML.",
+            ))
         if rep.parse_error:
             findings.append(
                 Finding("error", "parse", rep.id, f"{rep.config_path}: {rep.parse_error}")
@@ -935,6 +976,10 @@ def evaluate_findings(
             continue
 
         for srv in rep.mcp_servers:
+            if srv.enabled and srv.transport == "unknown":
+                findings.append(Finding(
+                    "warning", "mcp", rep.id, f"MCP '{srv.name}' transport could not be verified",
+                ))
             if srv.transport == "stdio" and srv.command_ok is False:
                 findings.append(
                     Finding(
@@ -979,7 +1024,7 @@ def evaluate_findings(
     baseline: list[str] = []
     if canonical is not None:
         ref = next((rep for rep in mcp_capable if rep.id == canonical), None)
-        if ref is None:
+        if ref is None or not ref.config_exists:
             findings.append(
                 Finding(
                     "error",
@@ -996,15 +1041,12 @@ def evaluate_findings(
             for srv in rep.mcp_servers:
                 if srv.enabled:
                     counts[srv.name] = counts.get(srv.name, 0) + 1
-        baseline = sorted(name for name, count in counts.items() if count >= 2)
+        baseline = sorted(name for name, count in counts.items() if count * 2 > len(mcp_capable))
 
     if baseline:
         baseline_set = set(baseline)
         for rep in mcp_capable:
             configured = {srv.name for srv in rep.mcp_servers}
-            # Only flag providers that already have an MCP config or when canonical is explicit.
-            if not rep.mcp_servers and canonical is None:
-                continue
             missing = sorted(baseline_set - configured)
             if missing:
                 findings.append(
@@ -1017,13 +1059,13 @@ def evaluate_findings(
                 )
 
     # 4. Broken symlinks
-    for label, link_path, raw_target in broken_symlinks:
+    for index, (label, _) in enumerate(broken_symlinks, 1):
         findings.append(
             Finding(
                 "error",
                 "symlink",
                 label,
-                f"broken symlink {link_path} -> {raw_target}",
+                f"broken symlink #{index}",
             )
         )
 
@@ -1046,7 +1088,7 @@ def render_human(
 ) -> str:
     lines: list[str] = []
     os_label = "macOS" if env.system == "Darwin" else env.system
-    lines.append(f"AI Agent Provider Audit ({os_label}, home={env.home})")
+    lines.append(f"AI Agent Provider Audit ({os_label})")
     lines.append("")
 
     # Section 1: Personal instructions
@@ -1062,7 +1104,11 @@ def render_human(
     if baseline:
         lines.append(f"  Baseline shared MCP servers: {', '.join(baseline)}")
     for rep in reports:
-        running_tag = " [IDE RUNNING]" if rep.ide_running else ""
+        running_tag = {
+            "running": " [IDE RUNNING]",
+            "no_match": " [no process match, closure unconfirmed]",
+            "unknown": " [IDE status unknown]",
+        }.get(rep.ide_process_status, "")
         if rep.parse_error:
             lines.append(f"  {rep.id:<26} PARSE ERROR: {rep.parse_error}{running_tag}")
             continue
@@ -1106,7 +1152,7 @@ def render_json(
 ) -> str:
     payload = {
         "system": env.system,
-        "home": str(env.home),
+        "home": "~",
         "personal_instructions": {
             "checked": instructions_ok is not None,
             "ok": instructions_ok,
@@ -1138,6 +1184,10 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         help="emit machine-readable JSON report (never contains secrets)",
     )
     parser.add_argument(
+        "--public-server", action="append", default=[],
+        help="show this known public server name instead of an alias (repeatable)",
+    )
+    parser.add_argument(
         "--canonical",
         default=None,
         help="provider ID whose enabled MCP servers define the parity baseline (e.g. cursor, claude)",
@@ -1162,7 +1212,58 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         action="store_true",
         help="exit non-zero on warnings (such as MCP parity drift) as well as errors",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.canonical is not None and args.canonical not in WIRE_KNOWN_PROVIDERS | {"cursor", "claude-desktop"}:
+        parser.error("unknown canonical provider")
+    if args.only is not None:
+        known = WIRE_KNOWN_PROVIDERS | {"cursor", "claude-desktop", "jetbrains", "agents"}
+        for item in args.only.split(","):
+            pid = item.strip()
+            if pid not in known and not re.fullmatch(r"jetbrains:[^/]+", pid):
+                parser.error("empty or unknown provider in --only")
+    return args
+
+
+def _protect_labels(
+    env: Env,
+    reports: list[ProviderReport],
+    links: list[tuple[str, Path]],
+    public: set[str],
+) -> list[tuple[str, Path]]:
+    """Replace untrusted labels before constructing findings for either renderer."""
+    aliases: dict[str, str] = {}
+    ide_ids: dict[str, str] = {}
+    product = "|".join(JETBRAINS_PROCESS_HINTS)
+
+    def provider_id(pid: str) -> str:
+        if not pid.startswith("jetbrains:"):
+            return pid
+        if re.fullmatch(rf"jetbrains:(?:{product})(?:CE)?20[0-9]{{2}}[.][0-9]{{1,2}}", pid, re.I):
+            return pid
+        return ide_ids.setdefault(pid, f"jetbrains:ide-{len(ide_ids) + 1}")
+
+    # Keep the mapping one-to-one even if a public name looks like an alias.
+    next_id = 1
+    for report in reports:
+        report.id = provider_id(report.id)
+        if report.kind == "jetbrains":
+            report.config_path = "options/llm.mcpServers.xml" if report.config_exists else "JetBrains"
+        elif report.config_path:
+            path = Path(report.config_path)
+            if report.id == "opencode" or (report.id == "claude-desktop" and env.system != "Darwin"):
+                report.config_path = "$XDG_CONFIG_HOME/" + str(path.relative_to(env.xdg_config_home))
+            else:
+                report.config_path = "~/" + str(path.relative_to(env.home))
+        for server in report.mcp_servers:
+            if server.name in public:
+                continue
+            if server.name not in aliases:
+                while f"server-{next_id}" in public:
+                    next_id += 1
+                aliases[server.name] = f"server-{next_id}"
+                next_id += 1
+            server.name = aliases[server.name]
+    return [(provider_id(label), path) for label, path in links]
 
 
 def main(argv: Optional[list[str]] = None, env: Optional[Env] = None) -> int:
@@ -1174,13 +1275,8 @@ def main(argv: Optional[list[str]] = None, env: Optional[Env] = None) -> int:
         only = {item.strip() for item in args.only.split(",") if item.strip()}
 
     reports = detect_and_inspect_providers(runtime_env, only=only)
-    broken_symlinks = scan_broken_symlinks(runtime_env)
-    if only is not None:
-        broken_symlinks = [
-            item
-            for item in broken_symlinks
-            if item[0] in only or ("jetbrains" in only and item[0].startswith("jetbrains:"))
-        ]
+    broken_symlinks = scan_broken_symlinks(runtime_env, only=only)
+    broken_symlinks = _protect_labels(runtime_env, reports, broken_symlinks, set(args.public_server))
     hook_findings = audit_hooks(runtime_env, only=only)
 
     if args.no_instructions:
