@@ -68,6 +68,97 @@ class TestAuditAgentProviders(unittest.TestCase):
             rc = MOD.main(["--no-instructions", "--json", *args], env=self._env())
         return rc, json.loads(buf.getvalue())
 
+    def make_skill(self, root: Path, name: str) -> Path:
+        folder = root / name
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text("PRIVATE_SKILL_CONTENT", encoding="utf-8")
+        return folder
+
+    def skill_policy(self, expectations: dict[str, list[str]]) -> str:
+        path = self.root / "skills.json"
+        path.write_text(json.dumps(expectations), encoding="utf-8")
+        return str(path)
+
+    def test_skill_expectations_use_shared_and_provider_locations(self):
+        source = self.make_skill(self.home / ".agents/skills", "review")
+        self.make_skill(self.home / ".agents/skills", "testing")
+        self.make_skill(self.home / ".cursor/skills", "local-only")
+        claude_skills = self.home / ".claude/skills"
+        claude_skills.mkdir(parents=True)
+        link = claude_skills / "review"
+        link.symlink_to(source, target_is_directory=True)
+        policy = self.skill_policy({
+            "claude": ["review", "testing"], "codex": ["review"], "cursor": ["local-only"],
+        })
+
+        args = ("--skills-policy", policy, "--show-skill-names")
+        rc, data = self.audit(*args)
+        self.assertEqual(rc, 0)
+        inventory = data["skills"]
+        self.assertEqual(inventory["locations"]["~/.agents/skills"]["skills"], ["review", "testing"])
+        self.assertEqual(inventory["locations"]["~/.claude/skills"]["skills"], ["review"])
+        self.assertEqual(inventory["providers"]["codex"], ["~/.agents/skills"])
+        self.assertEqual(inventory["expected"]["codex"], ["review"])
+        self.assertEqual(
+            {(finding["provider"], finding["message"]) for finding in data["findings"]},
+            {("claude", "expected skill testing missing from provider locations"),
+             ("cursor", "expected skill local-only missing from ~/.agents/skills")},
+        )
+        self.assertEqual(self.audit(*args, "--strict")[0], 1)
+        self.assertEqual(self.audit(*args, "--only", "codex", "--strict")[0], 0)
+        self.assertEqual(link.readlink(), source)
+        self.assertFalse((claude_skills / "testing").exists())
+
+    def test_skill_links_and_collisions_are_reported_without_disclosing_paths(self):
+        shared = self.home / ".agents/skills"
+        source = self.make_skill(shared, "private-review")
+        self.make_skill(shared, "private-testing")
+        native = self.xdg / "opencode/skills"
+        self.make_skill(native, "private-review")
+        (native / "private-testing").symlink_to(shared / "private-testing")
+        (native / "private-link").symlink_to(self.root / "PRIVATE_TARGET")
+        (native / "private-entrypoint").mkdir()
+        (native / "private-entrypoint/SKILL.md").symlink_to("PRIVATE_TARGET")
+        (native / "private-incomplete").mkdir()
+        # A symlinked root still has its direct skill entries inspected.
+        claude_skills = self.home / ".claude/skills"
+        claude_skills.parent.mkdir()
+        linked_root = self.root / "claude-linked"
+        linked_root.mkdir()
+        claude_skills.symlink_to(linked_root)
+        (linked_root / "private-review").symlink_to(source)
+
+        _, data = self.audit("--only", "opencode")
+        findings = data["findings"]
+        self.assertEqual(len([f for f in findings if "name collision" in f["message"]]), 1)
+        self.assertEqual(len([f for f in findings if "broken link" in f["message"]]), 2)
+        self.assertEqual(len([f for f in findings if "missing a regular SKILL.md" in f["message"]]), 1)
+        self.assertTrue(all(f["category"] == "skill" for f in findings))
+        for secret in ("private-", "PRIVATE_TARGET", "PRIVATE_SKILL_CONTENT", str(self.root)):
+            self.assertNotIn(secret, json.dumps(data))
+        self.assertEqual(data["summary"]["errors"], 2)
+
+    def test_broken_skill_root_and_human_output(self):
+        (self.home / ".cursor").mkdir()
+        (self.home / ".cursor/skills").symlink_to("missing")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = MOD.main(["--no-instructions", "--only", "cursor"], env=self._env())
+        self.assertEqual(rc, 1)
+        self.assertIn("== User-level skill inventory ==", buf.getvalue())
+        self.assertIn("broken link at ~/.cursor/skills", buf.getvalue())
+        self.assertNotIn("[symlink]", buf.getvalue())
+
+    def test_skill_policy_rejects_bad_provider_and_path_without_echoing_values(self):
+        for expectations in ({"private-provider": ["review"]}, {"codex": ["../private-target"]}):
+            with self.subTest(expectations=expectations):
+                err = io.StringIO()
+                with redirect_stderr(err), self.assertRaises(SystemExit) as exc:
+                    self.audit("--skills-policy", self.skill_policy(expectations))
+                self.assertEqual(exc.exception.code, 2)
+                self.assertIn("--skills-policy", err.getvalue())
+                self.assertNotIn("private-", err.getvalue())
+
     def test_majority_counts_empty_providers_and_reports_drift(self):
         for name in (".claude", ".cursor", ".gemini", ".junie"):
             (self.home / name).mkdir()

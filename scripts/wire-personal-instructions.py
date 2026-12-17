@@ -9,6 +9,8 @@ Source of truth: ~/cloud/config/ai/personal.md (stable on macOS and Ubuntu; over
   session),
 - symlink or @import: Claude Code rules, Gemini, Grok, Copilot.
 
+Full runs also wire directory aliases and link this checkout's skills into ~/.agents/skills.
+
 Nothing is duplicated, and files managed by other tools (for example ~/.claude/CLAUDE.md or
 ~/.codex/AGENTS.md) are never modified. JSON/TOML edits are atomic and get a timestamped backup.
 Re-running is safe: --check reports, --dry-run previews, --remove undoes.
@@ -251,6 +253,84 @@ def symlink_ok(link: Path, target: Path) -> bool:
 
 def has_binary(*names: str) -> bool:
     return any(shutil.which(name) is not None for name in names)
+
+
+def wire_directory_aliases(home: Path, *, check: bool, dry: bool) -> tuple[bool, str, Optional[Path]]:
+    """Make all three directory aliases resolve to one directory without replacing paths."""
+    default_target = home / ".agents"
+    aliases = (home / ".ai", home / ".agent", default_target)
+    existing = [path for path in aliases if path.is_symlink() or path.exists()]
+    for path in existing:
+        if not path.is_dir():
+            return False, f"{path} exists but does not resolve to a directory", None
+    if existing and any(not existing[0].samefile(path) for path in existing[1:]):
+        return False, "~/.ai, ~/.agent, and ~/.agents have conflicting directories", None
+
+    target = next(
+        (path for path in existing if not path.is_symlink()),
+        existing[0] if existing else default_target,
+    )
+    missing = [path for path in aliases if path not in existing]
+    if not missing:
+        return True, "ok (~/.ai, ~/.agent, and ~/.agents resolve to the same directory)", target
+    if check:
+        return False, "missing " + ", ".join(f"~/{path.name}" for path in missing), target
+
+    if not existing:
+        missing.remove(target)
+        if not dry:
+            target.mkdir()
+
+    for path in missing:
+        if not dry:
+            # Creating a link fails safely if the path appeared after inspection.
+            path.symlink_to(target.name, target_is_directory=True)
+    action = "would link" if dry else "linked"
+    links = ", ".join(f"~/{path.name} -> ~/{target.name}" for path in missing)
+    if dry and not existing:
+        return True, f"would create ~/{target.name} and link {links}", target
+    return True, f"{action} {links}", target
+
+
+def wire_repo_skills(
+    source: Path, agents_root: Optional[Path], *, check: bool, dry: bool,
+) -> list[tuple[bool, str]]:
+    """Link direct skill packages in the checkout, preserving conflicts for triage."""
+    if not source.is_dir():
+        return []
+    skills = [
+        skill for skill in sorted(source.iterdir())
+        if not skill.name.startswith(".") and (skill / "SKILL.md").is_file()
+    ]
+    if not skills:
+        return []
+    if agents_root is None:
+        return [(False, "cannot link skills until ~/.agents resolves to a directory")]
+    destination = agents_root / "skills"
+    if (destination.is_symlink() or destination.exists()) and not destination.is_dir():
+        return [(False, "conflict: ~/.agents/skills exists but does not resolve to a directory")]
+
+    results = []
+    for skill in skills:
+        link = destination / skill.name
+        display = f"~/.agents/skills/{skill.name}"
+        try:
+            if link.is_symlink() or link.exists():
+                if link.is_symlink() and link.is_dir() and link.samefile(skill):
+                    results.append((True, f"ok ({display})"))
+                else:
+                    results.append((False, f"conflict: {display} already exists; review against {skill}"))
+            elif check:
+                results.append((False, f"missing {display}"))
+            elif dry:
+                results.append((True, f"would link {display} -> {skill}"))
+            else:
+                destination.mkdir(exist_ok=True)
+                link.symlink_to(skill, target_is_directory=True)
+                results.append((True, f"linked {display} -> {skill}"))
+        except OSError as error:
+            results.append((False, f"{display}: {error}"))
+    return results
 
 
 # --- Claude Code -----------------------------------------------------------
@@ -776,6 +856,32 @@ def main() -> int:
         else:
             failures += 1
         print(f"  {name:<9} {message}")
+
+    if only is None and mode != "remove":
+        planned_root = None
+        try:
+            ok, message, planned_root = wire_directory_aliases(
+                Path.home(), check=mode == "check", dry=ctx.dry,
+            )
+        except OSError as error:
+            ok, message = False, str(error)
+        if not ok:
+            failures += 1
+        print(f"  directory-aliases {message}")
+
+        agents_root = Path.home() / ".agents"
+        skill_root = agents_root if agents_root.is_dir() else None
+        if (mode == "check" or ctx.dry) and skill_root is None:
+            skill_root = planned_root
+        repo_skills = Path(__file__).resolve().parents[1] / "skills"
+        try:
+            results = wire_repo_skills(repo_skills, skill_root, check=mode == "check", dry=ctx.dry)
+        except OSError as error:
+            results = [(False, str(error))]
+        for ok, message in results:
+            if not ok:
+                failures += 1
+            print(f"  repo-skill {message}")
 
     print()
     if mode == "check":

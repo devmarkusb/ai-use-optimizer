@@ -30,6 +30,8 @@ Optional parameters (omit if not needed):
 - Personal instructions source: `<PERSONAL_INSTRUCTIONS_PATH>` (default
   `~/cloud/config/ai/personal.md`).
 - Scope filter: `<PROVIDERS>` (comma-separated subset, or all detected providers if omitted).
+- Skill expectations: `<SKILLS_POLICY_PATH>` (optional local JSON mapping provider IDs to lists of
+  skill folder names expected from `~/.agents/skills`).
 
 ## Goal
 
@@ -50,7 +52,8 @@ Optional parameters (omit if not needed):
    ```
 
    Pass `--canonical <CANONICAL_PROVIDER>`, `--source <PERSONAL_INSTRUCTIONS_PATH>`, or
-   `--only <PROVIDERS>` when specified.
+   `--only <PROVIDERS>` when specified. Pass `--skills-policy <SKILLS_POLICY_PATH>` when supplied.
+   Keep skill aliases in shared reports.
 
 1. Treat the report as a starting point. Check skipped providers and unsupported hook forms
    manually. Compare command definitions locally for shared names without printing their contents.
@@ -86,6 +89,11 @@ Optional parameters (omit if not needed):
      currently running.
    - **Symlink and hook health:** scan provider config directories for broken symlinks and verify
      hook script targets exist and are executable.
+   - **User-level skill inventory:** check direct skill folders in `~/.agents/skills` and each
+     supported provider's user-level locations. Report broken skill links, missing `SKILL.md` files,
+     and same-named folders that resolve to different packages within one provider. If a skill
+     policy was supplied, report missing expected skills in the shared source or the provider's
+     locations. Verify actual discovery in the provider's skill list when relevant.
 
 ### Step 2: Triage and interactive gate
 
@@ -94,8 +102,9 @@ Optional parameters (omit if not needed):
      MCP command binaries, disabled JetBrains MCP entries, missing hook executables, unwired
      personal instructions.
    - **Warning (drift / manual follow-up):** MCP servers present in the baseline or canonical
-     provider but missing in another detected provider, disabled non-JetBrains MCP servers,
-     providers needing manual UI action (for example Codex `/hooks` trust or IDE MCP settings).
+     provider but missing in another detected provider, disabled non-JetBrains MCP servers, missing
+     skills or skill name collisions, providers needing manual UI action (for example Codex `/hooks`
+     trust or IDE MCP settings).
    - **Live-IDE hazard:** any proposed XML change while the IDE is running or closure is
      unconfirmed. Both `no_match` and `unknown` leave closure unconfirmed. JetBrains IDEs can
      overwrite `llm.mcpServers.xml` with in-memory state on quit.
@@ -127,8 +136,8 @@ For each user-approved item:
 
 ### Step 4: Post-sync verification
 
-1. Repeat the Step 1 audit with the same scope, canonical provider and instructions source. Use the
-   same manual checks if the script is unavailable.
+1. Repeat the Step 1 audit with the same scope, canonical provider, instructions source, and skill
+   expectations. Use the same manual checks if the script is unavailable.
 1. Confirm valid JSON/JSONC, TOML, and XML syntax for every modified file.
 1. Report the final state and explicitly list any manual post-restart checks remaining (for example
    restarting a JetBrains IDE and confirming `enabled="true"` persisted, or running `/hooks` in
@@ -159,6 +168,7 @@ For each user-approved item:
 
 - **Host:** OS (`macOS` / `Ubuntu`) and detected providers
 - **Personal instructions:** wired count and any unwired providers
+- **User-level skill inventory:** shared source, checked provider locations, and skill findings
 - **MCP parity matrix:** provider vs configured MCP servers (aliases or public names,
   enabled/disabled, binary status only — zero secrets)
 - **Triage table:**

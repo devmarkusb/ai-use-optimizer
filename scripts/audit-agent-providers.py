@@ -4,6 +4,7 @@
 Read-only by default. Inspects detected local AI coding agents and IDEs for:
 
 - Personal instructions wiring (delegates to scripts/wire-personal-instructions.py --check),
+- User-level skill inventory and optional per-provider skill expectations,
 - MCP server inventory, parity drift, disabled entries, and command binary health,
 - JetBrains IDE llm.mcpServers.xml state plus live-process warnings (IDE may overwrite XML on quit),
 - Broken symlinks across provider config directories,
@@ -16,12 +17,14 @@ Pure Python 3.9+ stdlib; works on macOS and Ubuntu without external dependencies
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import platform
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -91,6 +94,18 @@ JETBRAINS_PROCESS_HINTS: dict[str, tuple[str, ...]] = {
 WIRE_KNOWN_PROVIDERS = frozenset(
     {"claude", "opencode", "codex", "junie", "gemini", "grok", "copilot"}
 )
+
+SHARED_SKILLS_ROOT = "~/.agents/skills"
+SKILL_ROOTS = {
+    "claude": ("~/.claude/skills",),
+    "codex": (SHARED_SKILLS_ROOT,),
+    "copilot": ("~/.copilot/skills", SHARED_SKILLS_ROOT),
+    "cursor": ("~/.cursor/skills",),
+    "gemini": ("~/.gemini/skills", SHARED_SKILLS_ROOT),
+    "grok": ("~/.grok/skills", "~/.claude/skills", SHARED_SKILLS_ROOT),
+    "junie": ("~/.junie/skills", SHARED_SKILLS_ROOT),
+    "opencode": ("$XDG_CONFIG_HOME/opencode/skills", "~/.claude/skills", SHARED_SKILLS_ROOT),
+}
 
 
 class ParseError(Exception):
@@ -185,9 +200,22 @@ class Finding:
     """A single actionable triage finding."""
 
     severity: str  # error | warning
-    category: str  # mcp | jetbrains | instructions | symlink | hook | parse
+    category: str  # mcp | jetbrains | instructions | symlink | hook | parse | skill
     provider: str
     message: str
+
+
+@dataclass
+class SkillLocation:
+    status: str
+    skills: list[str] = field(default_factory=list)
+
+
+@dataclass
+class SkillInventory:
+    locations: dict[str, SkillLocation]
+    providers: dict[str, tuple[str, ...]]
+    expected: dict[str, list[str]]
 
 
 # --- JSONC / TOML / XML parsers -------------------------------------------
@@ -797,6 +825,120 @@ def _walk_symlinks(
             _walk_symlinks(label, entry, depth + 1, max_depth, broken)
 
 
+def audit_skills(
+    env: Env,
+    provider_ids: set[str],
+    only: Optional[set[str]],
+    policy: dict[str, list[str]],
+    show_names: bool,
+) -> tuple[SkillInventory, list[Finding], set[Path]]:
+    """Inspect direct user-level skill packages without reading their contents."""
+    selected_ids = provider_ids | policy.keys()
+    providers = {
+        pid: roots for pid, roots in SKILL_ROOTS.items()
+        if pid in selected_ids and _selected(pid, only)
+    }
+    roots = dict.fromkeys(
+        root for locations in providers.values() for root in locations
+    )
+    if providers or _selected("agents", only):
+        roots = dict.fromkeys([SHARED_SKILLS_ROOT, *roots])
+    inventory = SkillInventory({}, providers, {})
+    findings: list[Finding] = []
+    broken_links: set[Path] = set()
+    aliases: dict[str, str] = {}
+    packages: dict[str, dict[str, Path]] = {}
+
+    def label(name: str) -> str:
+        if show_names and name.isprintable():
+            return name
+        prefix = "<skill-" if show_names else "skill-"
+        suffix = ">" if show_names else ""
+        return aliases.setdefault(name, f"{prefix}{len(aliases) + 1}{suffix}")
+
+    def inspect(path: Path, owner: str, display: str) -> tuple[str, Optional[int]]:
+        linked = path.is_symlink()
+        try:
+            return "present", path.stat().st_mode
+        except OSError as err:
+            if err.errno in {errno.ENOENT, errno.ENOTDIR, errno.ELOOP}:
+                if linked:
+                    broken_links.add(path)
+                    findings.append(Finding("error", "skill", owner, f"broken link at {display}"))
+                    return "broken", None
+                if err.errno != errno.ELOOP:
+                    return "missing", None
+            findings.append(Finding("error", "skill", owner, f"cannot inspect {display}"))
+            return "unreadable", None
+
+    for root in roots:
+        owner = "agents" if root == SHARED_SKILLS_ROOT else next(
+            pid for pid, locations in providers.items() if root in locations
+        )
+        path = (env.home / root[2:] if root.startswith("~/")
+                else env.xdg_config_home / root.split("/", 1)[1])
+        packages[root] = {}
+        status, mode = inspect(path, owner, root)
+        location = inventory.locations[root] = SkillLocation(status)
+        if mode is None:
+            continue
+        if not stat.S_ISDIR(mode):
+            location.status = "invalid"
+            findings.append(Finding("error", "skill", owner, f"{root} is not a directory"))
+            continue
+        try:
+            entries = sorted(path.iterdir())
+        except OSError:
+            location.status = "unreadable"
+            findings.append(Finding("error", "skill", owner, f"cannot list {root}"))
+            continue
+        for entry in entries:
+            if entry.name.startswith(".") or (root == "~/.claude/skills" and entry.name == "synced"):
+                continue
+            display = f"{root}/{label(entry.name)}"
+            _, entry_mode = inspect(entry, owner, display)
+            if entry_mode is None or not stat.S_ISDIR(entry_mode):
+                continue
+            skill_file = entry / "SKILL.md"
+            file_status, file_mode = inspect(skill_file, owner, f"{display}/SKILL.md")
+            if file_status == "missing" or (file_mode is not None and not stat.S_ISREG(file_mode)):
+                findings.append(Finding("warning", "skill", owner, f"{display} is missing a regular SKILL.md"))
+            elif file_mode is not None:
+                try:
+                    packages[root][entry.name] = entry.resolve(strict=True)
+                except (OSError, RuntimeError):
+                    findings.append(Finding("error", "skill", owner, f"cannot resolve {display}"))
+        location.skills = [label(name) for name in packages[root]]
+
+    for pid, locations in providers.items():
+        visible: dict[str, dict[Path, str]] = {}
+        for root in locations:
+            for name, target in packages[root].items():
+                visible.setdefault(name, {}).setdefault(target, root)
+        for name, copies in sorted(visible.items()):
+            if len(copies) > 1:
+                findings.append(Finding(
+                    "warning", "skill", pid,
+                    f"name collision for {label(name)} across {', '.join(copies.values())}",
+                ))
+        if pid not in policy:
+            continue
+        inventory.expected[pid] = [label(name) for name in policy[pid]]
+        for name in policy[pid]:
+            if name not in packages[SHARED_SKILLS_ROOT]:
+                findings.append(Finding(
+                    "warning", "skill", pid,
+                    f"expected skill {label(name)} missing from {SHARED_SKILLS_ROOT}",
+                ))
+            if name not in visible and locations != (SHARED_SKILLS_ROOT,):
+                findings.append(Finding(
+                    "warning", "skill", pid,
+                    f"expected skill {label(name)} missing from provider locations",
+                ))
+
+    return inventory, findings, broken_links
+
+
 SHELL_BUILTINS = frozenset(
     {
         ":",
@@ -932,6 +1074,13 @@ def run_personal_instructions_check(
         if provider in WIRE_KNOWN_PROVIDERS:
             state = "ok" if status.strip().startswith("ok (") else "not wired or check failed"
             lines.append(f"{provider}: {state}")
+        elif provider == "directory-aliases":
+            state = "ok" if status.startswith("ok (") else "missing or conflicting aliases"
+            lines.append(f"directory aliases (~/.ai, ~/.agent, ~/.agents): {state}")
+        elif provider == "repo-skill" and not status.startswith("ok ("):
+            note = "repository skill links: missing or conflicting links (run wiring check locally)"
+            if note not in lines:
+                lines.append(note)
         elif re.fullmatch(r"\d+/\d+ detected providers wired", line):
             lines.append(line)
     if proc.returncode and not lines:
@@ -1085,6 +1234,7 @@ def render_human(
     instructions_ok: Optional[bool],
     instructions_lines: list[str],
     findings: list[Finding],
+    skills: SkillInventory,
 ) -> str:
     lines: list[str] = []
     os_label = "macOS" if env.system == "Darwin" else env.system
@@ -1128,12 +1278,23 @@ def render_human(
         lines.append(f"  {rep.id:<26} {', '.join(parts)}{running_tag}")
     lines.append("")
 
-    # Section 3: Findings
+    if skills.locations:
+        lines.append("== User-level skill inventory ==")
+        for root, location in skills.locations.items():
+            contents = ", ".join(location.skills) or "empty"
+            lines.append(f"  {root}: {contents if location.status == 'present' else location.status}")
+        for pid, roots in skills.providers.items():
+            expected = ", ".join(skills.expected[pid]) if pid in skills.expected else None
+            suffix = "" if expected is None else f" (expected: {expected or 'none'})"
+            lines.append(f"  {pid}: {', '.join(roots)}{suffix}")
+        lines.append("")
+
+    # Section 4: Findings
     errors = [f for f in findings if f.severity == "error"]
     warnings = [f for f in findings if f.severity == "warning"]
     lines.append(f"== Triage findings ({len(errors)} error(s), {len(warnings)} warning(s)) ==")
     if not findings:
-        lines.append("  All checked providers, MCP configs, symlinks, and hooks look healthy.")
+        lines.append("  No findings.")
     else:
         for finding in findings:
             tag = "ERROR" if finding.severity == "error" else "WARN "
@@ -1149,6 +1310,7 @@ def render_json(
     instructions_ok: Optional[bool],
     instructions_lines: list[str],
     findings: list[Finding],
+    skills: SkillInventory,
 ) -> str:
     payload = {
         "system": env.system,
@@ -1160,6 +1322,7 @@ def render_json(
         },
         "baseline_mcp_servers": baseline,
         "providers": [asdict(rep) for rep in reports],
+        "skills": asdict(skills),
         "findings": [asdict(f) for f in findings],
         "summary": {
             "detected_providers": len(reports),
@@ -1208,6 +1371,14 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         help="skip scripts/wire-personal-instructions.py --check",
     )
     parser.add_argument(
+        "--skills-policy", type=Path, metavar="FILE",
+        help="read expected user-level skill folder names per provider from a JSON file",
+    )
+    parser.add_argument(
+        "--show-skill-names", action="store_true",
+        help="show local skill folder names instead of report aliases",
+    )
+    parser.add_argument(
         "--strict",
         action="store_true",
         help="exit non-zero on warnings (such as MCP parity drift) as well as errors",
@@ -1221,6 +1392,24 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
             pid = item.strip()
             if pid not in known and not re.fullmatch(r"jetbrains:[^/]+", pid):
                 parser.error("empty or unknown provider in --only")
+    args.skill_expectations = {}
+    if args.skills_policy is not None:
+        try:
+            policy = json.loads(args.skills_policy.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            parser.error("--skills-policy must be a readable JSON file")
+        if not isinstance(policy, dict):
+            parser.error("--skills-policy must map provider IDs to lists of skill folder names")
+        for pid, names in policy.items():
+            if pid not in SKILL_ROOTS:
+                parser.error("--skills-policy contains an unsupported provider ID")
+            if not isinstance(names, list) or not all(
+                isinstance(name, str) and name.isprintable()
+                and not name.startswith(".") and "/" not in name
+                for name in names
+            ):
+                parser.error("--skills-policy expects lists of visible folder names without paths")
+            args.skill_expectations[pid] = sorted(set(names))
     return args
 
 
@@ -1275,7 +1464,12 @@ def main(argv: Optional[list[str]] = None, env: Optional[Env] = None) -> int:
         only = {item.strip() for item in args.only.split(",") if item.strip()}
 
     reports = detect_and_inspect_providers(runtime_env, only=only)
+    skills, skill_findings, skill_links = audit_skills(
+        runtime_env, {report.id for report in reports}, only,
+        args.skill_expectations, args.show_skill_names,
+    )
     broken_symlinks = scan_broken_symlinks(runtime_env, only=only)
+    broken_symlinks = [(label, path) for label, path in broken_symlinks if path not in skill_links]
     broken_symlinks = _protect_labels(runtime_env, reports, broken_symlinks, set(args.public_server))
     hook_findings = audit_hooks(runtime_env, only=only)
 
@@ -1295,18 +1489,19 @@ def main(argv: Optional[list[str]] = None, env: Optional[Env] = None) -> int:
         instructions_lines=instructions_lines,
         canonical=args.canonical,
     )
+    findings.extend(skill_findings)
 
     if args.as_json:
         print(
             render_json(
-                runtime_env, reports, baseline, instructions_ok, instructions_lines, findings
+                runtime_env, reports, baseline, instructions_ok, instructions_lines, findings, skills
             ),
             end="",
         )
     else:
         print(
             render_human(
-                runtime_env, reports, baseline, instructions_ok, instructions_lines, findings
+                runtime_env, reports, baseline, instructions_ok, instructions_lines, findings, skills
             ),
             end="",
         )

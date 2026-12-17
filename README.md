@@ -141,6 +141,20 @@ a one-time `/hooks` review to trust the new hook — Codex skips untrusted hooks
 in the interactive TUI only; batch tasks do not receive the file. Tools without a file mechanism
 (Cursor IDE, JetBrains AI Assistant, desktop apps) can be fed the content via `--copy`.
 
+Full runs also make `~/.ai`, `~/.agent`, and `~/.agents` resolve to the same directory. If any
+already resolve to a directory, the script links the missing names to that directory. On a fresh
+setup, it creates `~/.agents` as the real directory and links the other two names to it. If existing
+paths point to different directories or a path is invalid, the script reports the conflict and
+preserves the paths.
+
+Full runs also link each direct skill folder in this checkout's `skills/` into `~/.agents/skills/`.
+A link that already points to the checkout counts as installed. If a same-name file, directory, or
+different symlink is already present, the script reports its location for review, preserves it, and
+continues linking the other skills. Conflicts produce a nonzero exit status.
+
+`--check` and `--dry-run` cover aliases and skill links. `--only` and `--remove` apply to provider
+wiring.
+
 ## Local agent provider audit
 
 `scripts/audit-agent-providers.py` is a read-only, cross-platform (macOS and Ubuntu) health check
@@ -151,6 +165,7 @@ Codex CLI, Gemini CLI, GitHub Copilot CLI, Grok CLI, and JetBrains IDEs). It use
 It checks:
 
 - Personal instructions wiring (delegating to `scripts/wire-personal-instructions.py --check`)
+- User-level skill inventory, optionally checked against per-provider expectations
 - MCP server inventory, parity drift, disabled entries, and local stdio binary health
 - JetBrains `options/llm.mcpServers.xml` toggles and live-IDE process warnings (flagging when a
   running IDE could overwrite XML edits on quit)
@@ -181,7 +196,48 @@ On Python 3.9 and 3.10 the Codex check reads simple MCP tables only. Use Python 
 parsing.
 
 Pair it with `prompts/sync-local-agents.md` when you want an agent to triage drift and safely apply
-approved fixes.
+approved fixes. The [`sync-local-agents` skill](skills/sync-local-agents/SKILL.md) loads that same
+prompt from this checkout when installed as a symlink.
+
+### User-level skill inventory
+
+The audit lists direct skill folders containing a regular `SKILL.md` under `~/.agents/skills` and
+the user-level locations for detected providers. To check for missing skills, pass a local JSON file
+with provider IDs as keys and expected skill folder names as values. For example:
+
+```json
+{
+  "codex": ["code-review", "tdd"],
+  "claude": ["code-review"],
+  "cursor": ["tdd"]
+}
+```
+
+```bash
+python3 scripts/audit-agent-providers.py --skills-policy /path/to/skills.json --show-skill-names
+```
+
+Each expected skill must exist in the shared source and be present by folder name in one of the
+provider's checked locations. Policy entries also select providers whose installations weren't
+detected. Use `--only` to limit the providers checked. The policy lists minimum expectations.
+Providers that discover the shared directory can see additional skills there.
+
+| Provider IDs                 | Checked user-level locations                                                                                |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `claude`, `cursor`           | `~/.claude/skills` and `~/.cursor/skills`, respectively                                                     |
+| `codex`                      | `~/.agents/skills`                                                                                          |
+| `copilot`, `gemini`, `junie` | The provider's own `~/.<provider>/skills` and `~/.agents/skills`                                            |
+| `grok`                       | `~/.grok/skills`, `~/.claude/skills`, and `~/.agents/skills`                                                |
+| `opencode`                   | `$XDG_CONFIG_HOME/opencode/skills` (defaults under `~/.config`), `~/.claude/skills`, and `~/.agents/skills` |
+
+Broken directory or `SKILL.md` symlinks are errors. Missing expected skills, package folders without
+a regular `SKILL.md`, and same-named folders pointing to different packages are warnings. Links to
+the same package count as one for collision checks. The audit checks folder names and file presence.
+Workspace, nested, plugin, built-in, synced, and custom locations and runtime enablement are outside
+this check.
+
+Both output formats alias skill names by default. Use `--show-skill-names` for local diagnosis. The
+inventory omits skill contents, link targets, and absolute paths.
 
 ## Tools
 
