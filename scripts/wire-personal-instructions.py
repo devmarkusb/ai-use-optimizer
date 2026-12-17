@@ -9,7 +9,8 @@ Source of truth: ~/cloud/config/ai/personal.md (stable on macOS and Ubuntu; over
   session),
 - symlink or @import: Claude Code rules, Gemini, Grok, Copilot.
 
-Full runs also wire directory aliases and link this checkout's skills into ~/.agents/skills.
+Full runs also wire directory aliases, link this checkout's skills into ~/.agents/skills,
+and link shared skills into Claude Code and Cursor.
 
 Nothing is duplicated, and files managed by other tools (for example ~/.claude/CLAUDE.md or
 ~/.codex/AGENTS.md) are never modified. JSON/TOML edits are atomic and get a timestamped backup.
@@ -292,45 +293,84 @@ def wire_directory_aliases(home: Path, *, check: bool, dry: bool) -> tuple[bool,
     return True, f"{action} {links}", target
 
 
-def wire_repo_skills(
-    source: Path, agents_root: Optional[Path], *, check: bool, dry: bool,
-) -> list[tuple[bool, str]]:
-    """Link direct skill packages in the checkout, preserving conflicts for triage."""
+def skill_packages(source: Path) -> dict[str, Path]:
     if not source.is_dir():
-        return []
-    skills = [
-        skill for skill in sorted(source.iterdir())
+        return {}
+    return {
+        skill.name: skill for skill in sorted(source.iterdir())
         if not skill.name.startswith(".") and (skill / "SKILL.md").is_file()
-    ]
-    if not skills:
+    }
+
+
+def wire_skill_links(
+    packages: dict[str, Path], destination: Path, display_root: str, *,
+    check: bool, dry: bool, shared_source: Optional[Path] = None,
+) -> list[tuple[bool, str]]:
+    """Link direct skill packages without replacing conflicting entries."""
+    if not packages:
         return []
-    if agents_root is None:
-        return [(False, "cannot link skills until ~/.agents resolves to a directory")]
-    destination = agents_root / "skills"
     if (destination.is_symlink() or destination.exists()) and not destination.is_dir():
-        return [(False, "conflict: ~/.agents/skills exists but does not resolve to a directory")]
+        return [(False, f"conflict: {display_root} exists but does not resolve to a directory")]
 
     results = []
-    for skill in skills:
-        link = destination / skill.name
-        display = f"~/.agents/skills/{skill.name}"
+    for name, package in sorted(packages.items()):
+        link = destination / name
+        display = f"{display_root}/{name}"
+        target = shared_source / name if shared_source is not None else package
         try:
             if link.is_symlink() or link.exists():
-                if link.is_symlink() and link.is_dir() and link.samefile(skill):
+                if link.is_dir() and link.samefile(package):
                     results.append((True, f"ok ({display})"))
                 else:
-                    results.append((False, f"conflict: {display} already exists; review against {skill}"))
+                    results.append((False, f"conflict: {display} already exists; review against {target}"))
             elif check:
                 results.append((False, f"missing {display}"))
             elif dry:
-                results.append((True, f"would link {display} -> {skill}"))
+                results.append((True, f"would link {display} -> {target}"))
             else:
-                destination.mkdir(exist_ok=True)
-                link.symlink_to(skill, target_is_directory=True)
-                results.append((True, f"linked {display} -> {skill}"))
+                destination.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(target, target_is_directory=True)
+                results.append((True, f"linked {display} -> {target}"))
         except OSError as error:
             results.append((False, f"{display}: {error}"))
     return results
+
+
+def wire_shared_skills(home: Path, agents_root: Optional[Path], *, check: bool, dry: bool) -> int:
+    if agents_root is None:
+        print("  repo-skill cannot link skills until ~/.agents resolves to a directory")
+        return 1
+
+    shared = agents_root / "skills"
+    repo = Path(__file__).resolve().parents[1] / "skills"
+    repo_packages = skill_packages(repo)
+    if (shared.is_symlink() or shared.exists()) and not shared.is_dir():
+        print("  repo-skill conflict: ~/.agents/skills exists but does not resolve to a directory")
+        return 1
+    results = wire_skill_links(repo_packages, shared, "~/.agents/skills", check=check, dry=dry)
+    failures = 0
+    for ok, message in results:
+        print(f"  repo-skill {message}")
+        failures += not ok
+
+    packages = skill_packages(shared)
+    if check or dry:
+        # Include repo packages that would be installed before wiring providers.
+        for name, package in repo_packages.items():
+            candidate = shared / name
+            if not candidate.is_symlink() and not candidate.exists():
+                packages[name] = package
+
+    shared_source = home / ".agents" / "skills"
+    for provider in (".claude", ".cursor"):
+        results = wire_skill_links(
+            packages, home / provider / "skills", f"~/{provider}/skills",
+            check=check, dry=dry, shared_source=shared_source,
+        )
+        for ok, message in results:
+            print(f"  shared-skill {message}")
+            failures += not ok
+    return failures
 
 
 # --- Claude Code -----------------------------------------------------------
@@ -829,6 +869,27 @@ def main() -> int:
     print()
 
     failures = 0
+    if only is None and mode != "remove":
+        home = Path.home()
+        planned_root = None
+        try:
+            ok, message, planned_root = wire_directory_aliases(
+                home, check=mode == "check", dry=ctx.dry,
+            )
+        except OSError as error:
+            ok, message = False, str(error)
+        if not ok:
+            failures += 1
+        print(f"  directory-aliases {message}")
+
+        agents_root = home / ".agents"
+        skill_root = agents_root if agents_root.is_dir() else planned_root
+        try:
+            failures += wire_shared_skills(home, skill_root, check=mode == "check", dry=ctx.dry)
+        except OSError as error:
+            failures += 1
+            print(f"  shared-skill {error}")
+
     wired = 0
     detected = 0
     for name, detect, check, apply_fn, remove_fn in PROVIDERS:
@@ -856,32 +917,6 @@ def main() -> int:
         else:
             failures += 1
         print(f"  {name:<9} {message}")
-
-    if only is None and mode != "remove":
-        planned_root = None
-        try:
-            ok, message, planned_root = wire_directory_aliases(
-                Path.home(), check=mode == "check", dry=ctx.dry,
-            )
-        except OSError as error:
-            ok, message = False, str(error)
-        if not ok:
-            failures += 1
-        print(f"  directory-aliases {message}")
-
-        agents_root = Path.home() / ".agents"
-        skill_root = agents_root if agents_root.is_dir() else None
-        if (mode == "check" or ctx.dry) and skill_root is None:
-            skill_root = planned_root
-        repo_skills = Path(__file__).resolve().parents[1] / "skills"
-        try:
-            results = wire_repo_skills(repo_skills, skill_root, check=mode == "check", dry=ctx.dry)
-        except OSError as error:
-            results = [(False, str(error))]
-        for ok, message in results:
-            if not ok:
-                failures += 1
-            print(f"  repo-skill {message}")
 
     print()
     if mode == "check":

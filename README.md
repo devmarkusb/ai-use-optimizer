@@ -148,9 +148,11 @@ paths point to different directories or a path is invalid, the script reports th
 preserves the paths.
 
 Full runs also link each direct skill folder in this checkout's `skills/` into `~/.agents/skills/`.
-A link that already points to the checkout counts as installed. If a same-name file, directory, or
-different symlink is already present, the script reports its location for review, preserves it, and
-continues linking the other skills. Conflicts produce a nonzero exit status.
+Then they link the direct skill folders in `~/.agents/skills/` into `~/.claude/skills/` and
+`~/.cursor/skills/`, including shared skills installed outside this checkout. An entry that already
+resolves to the same skill counts as installed. If a same-name file, directory, or different symlink
+is present, the script reports it for review, preserves it, and continues linking the other skills.
+Conflicts produce a nonzero exit status.
 
 `--check` and `--dry-run` cover aliases and skill links. `--only` and `--remove` apply to provider
 wiring.

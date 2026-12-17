@@ -1081,6 +1081,10 @@ def run_personal_instructions_check(
             note = "repository skill links: missing or conflicting links (run wiring check locally)"
             if note not in lines:
                 lines.append(note)
+        elif provider == "shared-skill" and not status.startswith("ok ("):
+            note = "shared skill links: missing or conflicting links (run wiring check locally)"
+            if note not in lines:
+                lines.append(note)
         elif re.fullmatch(r"\d+/\d+ detected providers wired", line):
             lines.append(line)
     if proc.returncode and not lines:

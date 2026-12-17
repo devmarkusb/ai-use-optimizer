@@ -108,13 +108,21 @@ class TestDirectoryAliases(unittest.TestCase):
         dry = self.wire("--dry-run")
         self.assertEqual(dry.returncode, 0)
         self.assertIn("would link ~/.agents/skills/review", dry.stdout)
+        self.assertIn("would link ~/.claude/skills/review", dry.stdout)
+        self.assertIn("would link ~/.cursor/skills/review", dry.stdout)
         self.assertFalse(self.shared.exists())
+        self.assertFalse((self.home / ".claude").exists())
+        self.assertFalse((self.home / ".cursor").exists())
 
         self.assertEqual(self.wire().returncode, 0)
         for skill in (review, study):
             link = skills / skill.name
             self.assertTrue(link.is_symlink())
             self.assertEqual(link.resolve(), skill.resolve())
+            for provider in (".claude", ".cursor"):
+                provider_link = self.home / provider / "skills" / skill.name
+                self.assertEqual(provider_link.readlink(), link)
+                self.assertEqual(provider_link.resolve(), skill.resolve())
         self.assertFalse((skills / "notes").exists())
         self.assertEqual(self.wire("--check").returncode, 0)
         self.assertEqual(self.wire().returncode, 0)
@@ -136,3 +144,33 @@ class TestDirectoryAliases(unittest.TestCase):
                 self.assertEqual((skills / "review" / "SKILL.md").read_text(), "existing package")
                 self.assertEqual((skills / "study").readlink(), Path("missing-target"))
                 self.assertEqual((skills / "more").is_symlink(), not args)
+
+    def test_links_shared_skills_and_preserves_provider_conflicts(self):
+        source = self.shared / "skills"
+        for name in ("review", "study", "more"):
+            (source / name).mkdir(parents=True)
+            (source / name / "SKILL.md").touch()
+        (source / "notes").mkdir()
+
+        claude = self.home / ".claude" / "skills"
+        claude.mkdir(parents=True)
+        (claude / "review").write_text("keep this file")
+        cursor = self.home / ".cursor" / "skills"
+        cursor.mkdir(parents=True)
+        (cursor / "study").symlink_to("missing-target")
+        (cursor / "more").symlink_to(source / "more")
+
+        dry = self.wire("--dry-run")
+        self.assertEqual(dry.returncode, 1)
+        self.assertIn("would link ~/.claude/skills/study", dry.stdout)
+        self.assertFalse((claude / "study").is_symlink())
+        result = self.wire()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("conflict: ~/.claude/skills/review", result.stdout)
+        self.assertIn("conflict: ~/.cursor/skills/study", result.stdout)
+        self.assertIn("ok (~/.cursor/skills/more)", result.stdout)
+        self.assertEqual((claude / "review").read_text(), "keep this file")
+        self.assertEqual((cursor / "study").readlink(), Path("missing-target"))
+        self.assertEqual((claude / "study").readlink(), source / "study")
+        self.assertEqual((cursor / "review").readlink(), source / "review")
+        self.assertFalse((cursor / "notes").exists())
