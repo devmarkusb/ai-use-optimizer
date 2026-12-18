@@ -79,6 +79,36 @@ class TestAuditAgentProviders(unittest.TestCase):
         path.write_text(json.dumps(expectations), encoding="utf-8")
         return str(path)
 
+    def test_upstream_compares_package_trees_only_when_requested(self):
+        from unittest.mock import patch
+
+        manifest = Path(MOD.__file__).resolve().parents[1] / "skills/vendor/mattpocock/source.json"
+        pins = json.loads(manifest.read_text())["trees"]
+        trees = [dict(type="tree", path=p, sha=s) for p, s in pins.items()]
+        trees[0]["sha"] = "0" * 40
+        missing = trees.pop()
+        with patch("urllib.request.urlopen") as fetch:
+            self.audit()
+            fetch.assert_not_called()
+            fetch.return_value.__enter__.return_value = io.StringIO(
+                json.dumps(dict(truncated=False, tree=trees))
+            )
+            rc, data = self.audit("--check-upstream", "--strict")
+        self.assertEqual(rc, 1)
+        statuses = data["skills"]["upstream"]
+        self.assertEqual(statuses[Path(trees[0]["path"]).name], "changed upstream")
+        self.assertEqual(statuses[Path(trees[1]["path"]).name], "current")
+        self.assertEqual(statuses[Path(missing["path"]).name], "missing upstream")
+
+    def test_upstream_failure_is_a_sanitized_warning(self):
+        from unittest.mock import patch
+
+        with patch("urllib.request.urlopen", side_effect=TimeoutError("private")):
+            rc, data = self.audit("--check-upstream")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("private", json.dumps(data))
+        self.assertIn("upstream check unavailable", str(data["findings"]))
+
     def test_skill_expectations_use_shared_and_provider_locations(self):
         source = self.make_skill(self.home / ".agents/skills", "review")
         self.make_skill(self.home / ".agents/skills", "testing")

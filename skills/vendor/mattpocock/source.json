@@ -1,0 +1,10 @@
+{
+  "repository": "mattpocock/skills",
+  "revision": "61703f8f71d668e40369940cc95e0d758d02e67b",
+  "trees": {
+    "skills/engineering/codebase-design": "4cbe1c131e1ea54109cb1e4e5f3c505810db6606",
+    "skills/engineering/diagnosing-bugs": "5fdd6cc53385395441910b026c72d71768e993d4",
+    "skills/engineering/retro": "b7bdff12ff1cf78179978ea0d316cff643b0cbc7",
+    "skills/productivity/writing-for-agents": "ad2925850efb8973a72d2e666f7a975f9a2d4a9b"
+  }
+}

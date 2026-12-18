@@ -147,12 +147,13 @@ setup, it creates `~/.agents` as the real directory and links the other two name
 paths point to different directories or a path is invalid, the script reports the conflict and
 preserves the paths.
 
-Full runs also link each direct skill folder in this checkout's `skills/` into `~/.agents/skills/`.
-Then they link the direct skill folders in `~/.agents/skills/` into `~/.claude/skills/` and
-`~/.cursor/skills/`, including shared skills installed outside this checkout. An entry that already
-resolves to the same skill counts as installed. If a same-name file, directory, or different symlink
-is present, the script reports it for review, preserves it, and continues linking the other skills.
-Conflicts produce a nonzero exit status.
+Full runs link each skill in `skills/` and `skills/vendor/<publisher>/` into `~/.agents/skills/`.
+Duplicate names in the checkout are reported and skipped. Then they link the direct skill folders in
+`~/.agents/skills/` into `~/.claude/skills/` and `~/.cursor/skills/`, including shared skills
+installed outside this checkout. An entry that already resolves to the same skill counts as
+installed. If a same-name file, directory, or different symlink is present, the script reports it
+for review, preserves it, and continues linking the other skills. Conflicts produce a nonzero exit
+status.
 
 `--check` and `--dry-run` cover aliases and skill links. `--only` and `--remove` apply to provider
 wiring.
@@ -177,9 +178,15 @@ It checks:
 python3 scripts/audit-agent-providers.py                        # human-readable audit
 python3 scripts/audit-agent-providers.py --canonical cursor     # check MCP parity against Cursor
 python3 scripts/audit-agent-providers.py --strict               # exit non-zero on warnings too
+python3 scripts/audit-agent-providers.py --check-upstream       # compare vendored pins with GitHub
 python3 scripts/audit-agent-providers.py --json                 # machine-readable report (no secrets)
 python3 -m unittest discover -s scripts                         # run script unit tests
 ```
+
+Only `--check-upstream` contacts GitHub. It compares the
+[vendored skill pins](skills/vendor/mattpocock/SOURCE.md) with the upstream default branch. Changed
+or missing packages and failed checks produce warnings. The check never updates files or sends the
+local skill inventory.
 
 By default, the baseline includes servers enabled by more than half of detected MCP providers.
 Missing configurations count as empty. Parse failures, Grok and JetBrains are excluded.

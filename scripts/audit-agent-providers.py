@@ -27,7 +27,9 @@ import shutil
 import stat
 import subprocess
 import sys
+import urllib.request
 import xml.etree.ElementTree as ET
+from http.client import HTTPException
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -216,6 +218,37 @@ class SkillInventory:
     locations: dict[str, SkillLocation]
     providers: dict[str, tuple[str, ...]]
     expected: dict[str, list[str]]
+    upstream: dict[str, str] = field(default_factory=dict)
+
+
+def check_skill_upstream(inventory: SkillInventory) -> list[Finding]:
+    """Compare pinned package trees with the default branch in one read-only request."""
+    manifest = Path(__file__).resolve().parents[1] / "skills/vendor/mattpocock/source.json"
+    url = "https://api.github.com/repos/mattpocock/skills/git/trees/HEAD?recursive=1"
+    try:
+        pins = json.loads(manifest.read_bytes())["trees"]
+        if not isinstance(pins, dict) or not pins:
+            raise ValueError
+        with urllib.request.urlopen(url, timeout=10) as response:
+            snapshot = json.load(response)
+        if snapshot["truncated"] is not False or not isinstance(snapshot["tree"], list):
+            raise ValueError
+        current = {item["path"]: item["sha"] for item in snapshot["tree"] if item["type"] == "tree"}
+    except (OSError, HTTPException, ValueError, KeyError, TypeError):
+        return [Finding("warning", "skill", "mattpocock", "upstream check unavailable or incomplete")]
+
+    findings = []
+    for path, sha in pins.items():
+        name = Path(path).name
+        status = "current"
+        if path not in current:
+            status = "missing upstream"
+        elif current[path] != sha:
+            status = "changed upstream"
+        inventory.upstream[name] = status
+        if status != "current":
+            findings.append(Finding("warning", "skill", "mattpocock", f"{name}: {status}"))
+    return findings
 
 
 # --- JSONC / TOML / XML parsers -------------------------------------------
@@ -1293,6 +1326,12 @@ def render_human(
             lines.append(f"  {pid}: {', '.join(roots)}{suffix}")
         lines.append("")
 
+    if skills.upstream:
+        lines.append("== Vendored skills vs upstream ==")
+        for name, status in skills.upstream.items():
+            lines.append(f"  {name}: {status}")
+        lines.append("")
+
     # Section 4: Findings
     errors = [f for f in findings if f.severity == "error"]
     warnings = [f for f in findings if f.severity == "warning"]
@@ -1381,6 +1420,10 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--show-skill-names", action="store_true",
         help="show local skill folder names instead of report aliases",
+    )
+    parser.add_argument(
+        "--check-upstream", action="store_true",
+        help="compare vendored skill pins with GitHub (read-only, requires network)",
     )
     parser.add_argument(
         "--strict",
@@ -1472,6 +1515,8 @@ def main(argv: Optional[list[str]] = None, env: Optional[Env] = None) -> int:
         runtime_env, {report.id for report in reports}, only,
         args.skill_expectations, args.show_skill_names,
     )
+    if args.check_upstream:
+        skill_findings.extend(check_skill_upstream(skills))
     broken_symlinks = scan_broken_symlinks(runtime_env, only=only)
     broken_symlinks = [(label, path) for label, path in broken_symlinks if path not in skill_links]
     broken_symlinks = _protect_labels(runtime_env, reports, broken_symlinks, set(args.public_server))

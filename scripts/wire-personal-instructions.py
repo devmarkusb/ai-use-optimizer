@@ -344,11 +344,25 @@ def wire_shared_skills(home: Path, agents_root: Optional[Path], *, check: bool, 
     shared = agents_root / "skills"
     repo = Path(__file__).resolve().parents[1] / "skills"
     repo_packages = skill_packages(repo)
+    vendor = repo / "vendor"
+    duplicates = set()
+    if vendor.is_dir():
+        for publisher in sorted(vendor.iterdir()):
+            if publisher.name.startswith("."):
+                continue
+            for name, package in skill_packages(publisher).items():
+                if name in repo_packages:
+                    duplicates.add(name)
+                else:
+                    repo_packages[name] = package
+    for name in sorted(duplicates):
+        print(f"  repo-skill conflict: multiple checkout packages named {name}")
+        del repo_packages[name]
     if (shared.is_symlink() or shared.exists()) and not shared.is_dir():
         print("  repo-skill conflict: ~/.agents/skills exists but does not resolve to a directory")
         return 1
     results = wire_skill_links(repo_packages, shared, "~/.agents/skills", check=check, dry=dry)
-    failures = 0
+    failures = len(duplicates)
     for ok, message in results:
         print(f"  repo-skill {message}")
         failures += not ok

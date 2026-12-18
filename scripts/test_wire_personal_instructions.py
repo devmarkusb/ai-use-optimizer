@@ -97,9 +97,20 @@ class TestDirectoryAliases(unittest.TestCase):
         (skill / "SKILL.md").touch()
         return skill
 
+    def test_vendor_conflicts_skip_only_ambiguous_names(self):
+        self.make_skill("review")
+        self.make_skill("vendor/example/review")
+        study = self.make_skill("vendor/example/study")
+        result = self.wire()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("multiple checkout packages named review", result.stdout)
+        for root in (self.shared, self.home / ".claude", self.home / ".cursor"):
+            self.assertFalse((root / "skills/review").is_symlink())
+            self.assertEqual((root / "skills/study").resolve(), study.resolve())
+
     def test_links_checkout_skills_and_reports_missing_without_writing(self):
         review = self.make_skill("review")
-        study = self.make_skill("study")
+        study = self.make_skill("vendor/example/study")
         (self.repo / "skills" / "notes").mkdir()
         skills = self.shared / "skills"
         check = self.wire("--check")
