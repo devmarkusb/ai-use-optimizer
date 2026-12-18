@@ -180,7 +180,7 @@ python3 scripts/audit-agent-providers.py --canonical cursor     # check MCP pari
 python3 scripts/audit-agent-providers.py --strict               # exit non-zero on warnings too
 python3 scripts/audit-agent-providers.py --check-upstream       # compare vendored pins with GitHub
 python3 scripts/audit-agent-providers.py --json                 # machine-readable report (no secrets)
-python3 -m unittest discover -s scripts                         # run script unit tests
+python3 -m unittest discover -s scripts                         # test scripts and verify vendored trees offline
 ```
 
 Only `--check-upstream` contacts GitHub. It compares the

@@ -12,5 +12,6 @@ under the [MIT license](LICENSE).
 [source.json](source.json) records the revision and Git tree ID of each upstream directory.
 To refresh, review the upstream diff, replace the complete package directories and license from
 one commit, then update the revision here and in the manifest. Use `git rev-parse <commit>:<path>`
-in the upstream checkout for each tree ID. The audit compares these pins with upstream, so review
-local edits separately with `git diff`.
+in the upstream checkout for each tree ID. Run `python3 -m unittest discover -s scripts` from the
+repository root to verify the local package trees against the pins offline. The provider audit's
+`--check-upstream` compares the pins with the upstream default branch.
