@@ -214,6 +214,12 @@ from `prompts/resolve-merge-conflicts.md` in the same way.
 The [`code-review-v2` skill](skills/code-review-v2/SKILL.md) and
 [`interview-me` skill](skills/interview-me/SKILL.md) use the same setup.
 
+Prefer Anthropic's
+[`skill-creator`](https://github.com/anthropics/skills/tree/main/skills/skill-creator) when creating
+skills or when existing skills need fixes or optimization. It's especially useful for complex
+workflows where you want to test realistic requests, compare outputs across revisions, or refine
+when the skill triggers.
+
 ### User-level skill inventory
 
 The audit lists direct skill folders containing a regular `SKILL.md` under `~/.agents/skills` and
