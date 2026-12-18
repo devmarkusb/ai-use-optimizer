@@ -201,6 +201,12 @@ Pair it with `prompts/sync-local-agents.md` when you want an agent to triage dri
 approved fixes. The [`sync-local-agents` skill](skills/sync-local-agents/SKILL.md) loads that same
 prompt from this checkout when installed as a symlink.
 
+The [`resolve-merge-conflicts` skill](skills/resolve-merge-conflicts/SKILL.md) loads the workflow
+from `prompts/resolve-merge-conflicts.md` in the same way.
+
+The [`code-review-v2` skill](skills/code-review-v2/SKILL.md) and
+[`interview-me` skill](skills/interview-me/SKILL.md) use the same setup.
+
 ### User-level skill inventory
 
 The audit lists direct skill folders containing a regular `SKILL.md` under `~/.agents/skills` and
@@ -312,6 +318,10 @@ Use when adding or updating prompts in `prompts/`.
 
 `prompts/prompt-style-fit.md` normalizes a rough prompt file that already lives in this repo. It is
 for repo fit, not for broad prompt redesign.
+
+Use the [`prompt-style-fit` skill](.agents/skills/prompt-style-fit/SKILL.md) from this repository.
+Its entry point lives in the project's `.agents/skills/`, with a project-local alias under
+`.claude/skills/` for Claude Code. The global wiring script installs packages from `skills/`.
 
 Use it after adding a raw file under `prompts/`:
 
