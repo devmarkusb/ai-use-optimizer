@@ -41,14 +41,15 @@ grows until the process runs out of memory.
 
 **Low-hanging fruit** is a missed efficient idiom whose fix is local, leaves the code as simple or
 simpler, and costs nothing in return. Experience justifies it without measurement, provided the code
-plausibly runs repeatedly or on non-trivial data. Typical cases:
+plausibly runs repeatedly or on non-trivial data and the compiler, runtime, or library does not
+already remove the waste. Typical cases:
 
 - copies that a reference, view, or move avoids: large objects passed or captured by value, copying
   range loops, a missing move on last use
 - growth without a known size: a missing `reserve` or presize, string or buffer building by repeated
   concatenation
-- loop-invariant work inside a loop: compiling a regex, creating a formatter, client, or connection,
-  recomputing a value that does not change
+- loop-invariant work inside a loop: compiling a regex the library does not cache, creating a
+  formatter, client, or connection, recomputing a value that does not change
 - the wrong lookup: linear membership tests in a loop where a set or map is at hand, a lookup
   repeated where one result can be kept, sorting to find a minimum or maximum
 - avoidable round trips: N+1 queries, filtering or counting in application code what the query can
