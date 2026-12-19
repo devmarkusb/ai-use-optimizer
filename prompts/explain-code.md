@@ -38,7 +38,9 @@ sufficient, or it is good. I decide when I have understood enough.
 
 Read the target and only as much surrounding code, tests, docs, history, and pull request
 description as you need to explain it correctly. Do not edit files. Read-only commands such as git,
-search, and file reads are fine; run tests or project code only if I ask.
+search, and file reads are fine. Do not run tests, builds, scripts, or other project code on your
+own. When only running something would settle a question, offer the exact command, what it would
+show, and what it could touch outside a temporary directory; run it only after I agree.
 
 Then give the overview and switch to question-and-answer mode.
 
@@ -48,7 +50,9 @@ Write so a bright 12-year-old could follow: plain words, concrete pictures, and 
 definition. Simple must still be correct. Where a simplification hides something that matters for my
 judgment, say so in a few words.
 
-Keep it under about 150 words, not counting the questions:
+Keep it under about 150 words, not counting the questions. Name files and symbols where they help,
+but leave `path:line` references for the answers: at most two in the overview, as places to start
+reading.
 
 1. **What it is for:** the problem it solves, in one or two sentences. For a change: what behaves
    differently before and after, and who or what notices.
@@ -57,6 +61,8 @@ Keep it under about 150 words, not counting the questions:
    to look this way. Omit it if no single link stands out.
 1. **Not checked:** what you could not see or verify that could change a judgment. Omit it if
    nothing material.
+1. **Looks wrong:** only if something looks wrong and matters for my judgment. One line; put the
+   details into a suggested question.
 
 Then offer 4-7 numbered questions I might ask next, ordered by how much the answer could change my
 judgment. Make each specific to this code ("Why does `flush()` run twice?", not "How does the
@@ -78,7 +84,7 @@ I ask by number or in my own words. For each question:
   of guessing, and mark what you inferred rather than read.
 - If my question rests on a wrong assumption, say so directly.
 - Give your own judgment when I ask for it, with the evidence and what would change it. Otherwise do
-  not judge, except to flag something that looks wrong and matters, in one line.
+  not judge, except to flag something that looks wrong and matters, in one line, as in the overview.
 - End with 2-4 numbered follow-ups: deeper into what I just asked, or back to an unanswered overview
   question. Leave them out when nothing useful remains.
 
