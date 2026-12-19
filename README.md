@@ -213,7 +213,8 @@ prompt from this checkout when installed as a symlink.
 The [`resolve-merge-conflicts` skill](skills/resolve-merge-conflicts/SKILL.md) loads the workflow
 from `prompts/resolve-merge-conflicts.md` in the same way.
 
-The [`interview-me` skill](skills/interview-me/SKILL.md) and the
+The [`interview-me` skill](skills/interview-me/SKILL.md), the
+[`research-orchestration-mode` skill](skills/research-orchestration-mode/SKILL.md), and the
 [focused reviewer skills](#focused-reviewers) use the same setup.
 
 Prefer Anthropic's
@@ -301,6 +302,7 @@ second copy of the prompt).
 | Plan a large uncertain effort as a map of decision tickets before execution                                 | `prompts/wayfinder.md`                                           | —                                                               |
 | Run an unattended overnight investigation and get a dense morning report                                    | `prompts/overnight-sleep.md`                                     | —                                                               |
 | Act as orchestrator only: delegate subtasks to subagents and assemble their results                         | `prompts/orchestration-mode.md`                                  | —                                                               |
+| Explore a research idea with orchestrated subagents, deterministic checks, critique, and checkpoints        | `prompts/research-orchestration-mode.md`                         | —                                                               |
 
 Greenfield: run `prompts/project-start.md` first; use `prompts/ai-repo-setup.md` after the repo has
 real tooling. Architect shapes *prompts*; Interview Me pauses an active agent to extract missing
