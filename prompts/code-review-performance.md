@@ -27,9 +27,34 @@ guessing. Expand to a whole-repository audit only when the user explicitly asks;
 scope in the report.
 
 This review's lens is cost: CPU time, latency, memory, allocations, I/O, network, storage, locks,
-handles, connections, and other bounded resources. Correctness and maintainability have their own
-reviews; they count here only when they change cost, for example an unbounded cache that grows until
-the process runs out of memory.
+handles, connections, and other bounded resources. Correctness, maintainability, and security have
+their own reviews; they count here only when they change cost, for example an unbounded cache that
+grows until the process runs out of memory.
+
+## Mode
+
+- **Full mode** (default): the complete workflow below, including the low-hanging-fruit check.
+- **Light mode**: when the user asks for a light or quick performance review. One static pass over
+  the changed code for obvious regressions and **low-hanging fruit** only, as defined below. Do not
+  run code, build a cost model, or measure; skip the Required Workflow and use the light output
+  format.
+
+**Low-hanging fruit** is a missed efficient idiom whose fix is local, leaves the code as simple or
+simpler, and costs nothing in return. Experience justifies it without measurement, provided the code
+plausibly runs repeatedly or on non-trivial data. Typical cases:
+
+- copies that a reference, view, or move avoids: large objects passed or captured by value, copying
+  range loops, a missing move on last use
+- growth without a known size: a missing `reserve` or presize, string or buffer building by repeated
+  concatenation
+- loop-invariant work inside a loop: compiling a regex, creating a formatter, client, or connection,
+  recomputing a value that does not change
+- the wrong lookup: linear membership tests in a loop where a set or map is at hand, a lookup
+  repeated where one result can be kept, sorting to find a minimum or maximum
+- avoidable round trips: N+1 queries, filtering or counting in application code what the query can
+  do, unbuffered small writes, flushing in a loop
+- work done for nothing: formatting log messages below the active level, exceptions as control flow
+  on a hot path, polling with sleeps where a wait or notification exists
 
 ## Goal
 
@@ -91,6 +116,8 @@ Prioritize changed code on hot paths, and check:
   load
 - footprint: startup time, binary or bundle size, wire and storage formats, log volume
 
+Also check every changed hunk for low-hanging fruit, as defined in the Mode section.
+
 ### 3. Quantify
 
 For each candidate, estimate or measure the cost under its workload. Prefer evidence in this order:
@@ -115,9 +142,9 @@ noticeable cost on a less common path is Medium; a small but real cost is Low.
 
 ## Stopping condition
 
-Stop when every changed code path on a hot workload has been checked against the hotspot map, each
-reported finding has a workload, a cost, and a tradeoff, and another pass yields only negligible or
-duplicate candidates.
+Full mode: stop when every changed code path on a hot workload has been checked against the hotspot
+map, each reported finding has a workload, a cost, and a tradeoff, and another pass yields only
+negligible or duplicate candidates. Light mode: stop after one pass over every changed hunk.
 
 ## Output Format
 
@@ -136,16 +163,29 @@ Then, only when non-empty:
 - **Decisions required**: tradeoffs that depend on a workload or priority you could not establish,
   with the options and your recommendation.
 - **Verification performed**: benchmarks, profiles, and commands actually run.
-- **Outside this review**: at most a few one-line pointers to severe correctness or maintainability
-  problems you noticed in passing, without analysis.
+- **Outside this review**: at most a few one-line pointers to severe correctness, maintainability,
+  or security problems you noticed in passing, without analysis.
+- **Low-hanging fruit**: one line each, with location and fix, for cases from the Mode section not
+  already reported as findings.
 - **Limitations**: a missing base branch, unknown scale, or unavailable code that materially
   restricted the review.
 
 If there are no actionable findings, say `No actionable performance issues found.`
 
+### Light mode output
+
+Return a Markdown list in descending order of severity, using the same IDs. For each item: **ID and
+severity** with a short title; **File / lines**; **Waste**: what is wasted on which path, and why
+that path plausibly runs often or on non-trivial data; **Fix**: the local change. Mark regressions
+introduced by the branch as such. If there is nothing to report, say
+`No low-hanging performance issues found.`
+
 ## Quality Bar
 
-- Lead with costs that matter at realistic scale, not micro-optimizations.
-- Every finding names a workload and a cost; a finding without both is a hypothesis and stays out.
-- Every fix states its tradeoff.
+- Full mode leads with costs that matter at realistic scale; low-hanging fruit stays in its short
+  section.
+- Every full-mode finding names a workload and a cost; a finding without both is a hypothesis and
+  stays out. Every full-mode fix states its tradeoff.
+- Light-mode items are limited to low-hanging fruit and obvious regressions; anything that needs a
+  tradeoff or a measurement to justify belongs in a full review.
 - Do not manufacture findings to fill the output.

@@ -212,8 +212,7 @@ prompt from this checkout when installed as a symlink.
 The [`resolve-merge-conflicts` skill](skills/resolve-merge-conflicts/SKILL.md) loads the workflow
 from `prompts/resolve-merge-conflicts.md` in the same way.
 
-The [`code-review-v2` skill](skills/code-review-v2/SKILL.md),
-[`interview-me` skill](skills/interview-me/SKILL.md), and the
+The [`interview-me` skill](skills/interview-me/SKILL.md) and the
 [focused reviewer skills](#focused-reviewers) use the same setup.
 
 Prefer Anthropic's
@@ -284,8 +283,7 @@ second copy of the prompt).
 | Audit a branch for real correctness bugs, read-only or fixing clear ones                                | `prompts/code-review-correctness.md`                             | [Focused reviewers](#focused-reviewers)                         |
 | Review a branch read-only for time, memory, and other resource costs with their tradeoffs               | `prompts/code-review-performance.md`                             | [Focused reviewers](#focused-reviewers)                         |
 | Review a branch read-only for tech debt that makes future changes harder                                | `prompts/code-review-maintainability.md`                         | [Focused reviewers](#focused-reviewers)                         |
-| Review a branch PR for bugs, intent, comment fixes, repo-fit, and adversarial defense                   | `prompts/code-review.md`                                         | —                                                               |
-| Review a branch PR read-only for concrete pre-merge risks and adversarial challenges                    | `prompts/code-review-v2.md`                                      | —                                                               |
+| Review a branch read-only for exploitable weaknesses, each with its attack path                         | `prompts/code-review-security.md`                                | [Focused reviewers](#focused-reviewers)                         |
 | Understand what a pull request changes, why it exists, and how it is used without implementation detail | `prompts/explain-pull-request.md`                                | —                                                               |
 | Explain a code subtree at a quick intuition level                                                       | `prompts/explain-code-level-1.md`                                | —                                                               |
 | Explain code as an architectural mental model                                                           | `prompts/explain-code-level-2.md`                                | —                                                               |
@@ -382,22 +380,29 @@ it to continue.
 
 ## Focused reviewers
 
-Three reviewers each examine the current branch through one lens, so their findings do not overlap:
+Four reviewers each examine the current branch through one lens, so their findings do not overlap:
 
-| Lens            | Prompt                                   | Skill                         | Each finding names       |
-| --------------- | ---------------------------------------- | ----------------------------- | ------------------------ |
-| Correctness     | `prompts/code-review-correctness.md`     | `code-review-correctness`     | a counterexample         |
-| Performance     | `prompts/code-review-performance.md`     | `code-review-performance`     | a workload and its cost  |
-| Maintainability | `prompts/code-review-maintainability.md` | `code-review-maintainability` | a future change scenario |
+| Lens            | Prompt                                   | Skills                                                     | Each finding names       |
+| --------------- | ---------------------------------------- | ---------------------------------------------------------- | ------------------------ |
+| Correctness     | `prompts/code-review-correctness.md`     | `code-review-correctness`, `fix-bugs`                      | a counterexample         |
+| Performance     | `prompts/code-review-performance.md`     | `code-review-performance`, `code-review-performance-light` | a workload and its cost  |
+| Maintainability | `prompts/code-review-maintainability.md` | `code-review-maintainability`                              | a future change scenario |
+| Security        | `prompts/code-review-security.md`        | `code-review-security`                                     | an attack path           |
 
-All three are read-only by default and use the same `C1`/`H1`/`M1`/`L1` finding IDs as
-`prompts/code-review-v2.md`, so their reports can be merged. Unlike `code-review-v2`, they may run
-existing tests, builds, and benchmarks; tell them not to when the branch must not be executed.
+All four are read-only by default and use the same `C1`/`H1`/`M1`/`L1` finding IDs, so their reports
+can be merged. They may run existing tests, builds, and benchmarks; tell them not to when the branch
+must not be executed.
 
-The correctness prompt also has a fix mode that edits code and adds regression tests. The `fix-bugs`
-skill starts it in fix mode; when pasting the prompt, ask for fix mode explicitly.
+Two prompts have a second mode. The correctness prompt's fix mode edits code and adds regression
+tests; the `fix-bugs` skill starts it. The performance prompt's light mode is a quick static pass
+for obvious regressions and low-hanging fruit without measuring; the `code-review-performance-light`
+skill starts it. When pasting a prompt, ask for the mode explicitly.
 
-The maintainability reviewer replaces the narrower `prompts/archived/maintainability-review.md`.
+The maintainability reviewer proposes a redesign, with migration steps, when local fixes would only
+treat symptoms of one root cause.
+
+These reviewers replace `prompts/archived/code-review.md`, `prompts/archived/code-review-v2.md`, and
+`prompts/archived/maintainability-review.md`.
 
 ## Explain Code Change to Public
 

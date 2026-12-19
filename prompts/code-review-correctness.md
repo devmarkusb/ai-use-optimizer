@@ -27,9 +27,9 @@ surrounding code, tests, and documentation to judge whether the changes are corr
 missing or may be stale, state that limitation instead of guessing. Expand to a whole-repository
 audit only when the user explicitly asks; note the chosen scope in the final report.
 
-This review's lens is correctness: behavior that violates intended semantics, invariants, contracts,
-or security boundaries. Performance costs and maintainability count only when they cause such a
-violation, for example a timeout that breaks a documented limit.
+This review's lens is correctness: behavior that violates intended semantics, invariants, or
+contracts. Performance, maintainability, and security have their own reviews; they count here only
+when they cause such a violation, for example a timeout that breaks a documented limit.
 
 ## Mode
 
@@ -89,8 +89,6 @@ Before resolving individual issues, identify where bugs are most likely to exist
 - persistence: schema/version compatibility, serialization/deserialization asymmetry, malformed
   input
 - contracts: API pre/postconditions, disagreement between callers and callees
-- security boundaries: untrusted input reaching interpreters, paths, or queries; missing
-  authorization checks; secrets in logs or errors
 - code whose complexity is disproportionate to its apparent responsibility; branches that appear
   unreachable or untested
 - behavior described in design documents but not enforced in code
@@ -219,8 +217,8 @@ Do not claim the audited scope is bug-free.
 1. **Verification performed** — commands, tests, sanitizers, static analysis, fuzzing, other checks.
 1. **Residual risk** — what classes of bugs could still reasonably remain and why.
 1. **Recommended next highest-value checks** — only checks that materially increase confidence.
-1. **Outside this review** — at most a few one-line pointers to severe performance or
-   maintainability problems you noticed in passing, without analysis. Omit the section if empty.
+1. **Outside this review** — at most a few one-line pointers to severe performance, maintainability,
+   or security problems you noticed in passing, without analysis. Omit the section if empty.
 
 ## Core principle
 

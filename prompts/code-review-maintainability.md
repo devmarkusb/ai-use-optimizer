@@ -28,13 +28,14 @@ guessing. Expand to a whole-repository audit only when the user explicitly asks;
 scope in the report.
 
 This review's lens is tech debt: structure that makes the next change harder, slower, or riskier
-than it needs to be. Correctness and performance have their own reviews; they count here only
-through structure, for example two diverging copies of one rule that invite a future bug.
+than it needs to be. Correctness, performance, and security have their own reviews; they count here
+only through structure, for example two diverging copies of one rule that invite a future bug.
 
 ## Goal
 
 Find the debt this branch introduces or deepens, judged against this repository's own architecture
-and conventions, and propose the smallest change that removes it or contains it. Flag both
+and conventions, and propose the change that removes it: the smallest local fix where that is
+enough, a redesign where local fixes would only treat symptoms of one root cause. Flag both
 directions of failure: structure too rigid for the changes the system evidently needs, and
 abstraction added for changes nobody needs.
 
@@ -94,6 +95,24 @@ For the findings that would change the merge decision, state the best argument f
 design (simplicity now, no evidence of the next variant, consistency with nearby code) and keep the
 finding only if it survives. Do not print the defense separately.
 
+### 4. Look for the redesign
+
+Group the surviving findings by root cause, such as a missing concept, an abstraction cut along the
+wrong seam, a boundary in the wrong place, or one representation forced to serve two purposes.
+Include pre-existing code the branch builds on, since the root cause often predates the branch.
+
+For each group, ask whether local fixes remove the debt or only move it. Propose a redesign when
+local fixes would leave the root cause in place, when the same kind of finding recurs across several
+units, or when the evident next change would recreate the debt. For each redesign, work out:
+
+- the target design: the concepts, responsibilities, and boundaries after the change
+- which findings it removes, and which new costs it introduces
+- a migration path in steps that can each be merged and tested on their own
+- the effort and risk, and the cheapest point to do it: in this branch, in a follow-up, or not until
+  a stated trigger, such as the second backend actually arriving
+
+Keep a redesign proposal only if it survives the same strongest-defense test as single findings.
+
 ## Severity
 
 Give every finding a severity and a stable ID: the severity's first letter (`C`, `H`, `M`, `L` for
@@ -105,8 +124,9 @@ High; debt contained in one module is Medium; local debt that is cheap to remove
 ## Stopping condition
 
 Stop when every new or substantially changed unit has been checked against the list above, each
-reported finding has a change scenario and survived its strongest defense, and another pass yields
-only taste or duplicate findings.
+reported finding has a change scenario and survived its strongest defense, every group of findings
+sharing a root cause has been checked for a redesign, and another pass yields only taste or
+duplicate findings.
 
 ## Output Format
 
@@ -124,10 +144,10 @@ Return a Markdown list of findings in descending order of severity. For each fin
 
 Then, only when non-empty:
 
-- **Structural risks**: patterns across several findings that point to a design problem larger than
-  this branch, in one or two sentences each.
-- **Outside this review**: at most a few one-line pointers to severe correctness or performance
-  problems you noticed in passing, without analysis.
+- **Redesign proposals**: per redesign, the root cause, the findings it removes (by ID), the target
+  design, the migration steps, the effort and risk, and the recommended timing.
+- **Outside this review**: at most a few one-line pointers to severe correctness, performance, or
+  security problems you noticed in passing, without analysis.
 - **Limitations**: a missing base branch or unavailable documentation that materially restricted the
   review.
 
@@ -137,5 +157,6 @@ If there are no actionable findings, say `No actionable maintainability issues f
 
 - Every finding names a change scenario and cites repository evidence; generic clean-code advice
   stays out.
-- Proposed fixes are proportional: contain debt locally before proposing a redesign.
+- Proposed fixes are proportional: a local fix where it removes the debt, a redesign where local
+  fixes only treat symptoms of one root cause.
 - If the change fits the repository well, say so in one sentence instead of inventing findings.
