@@ -1,5 +1,5 @@
 ---
-title: Code Review v2
+title: Code Review Quick
 type: task-prompt
 purpose: Perform a read-only, evidence-based adversarial pre-merge review of the current branch
 targets:
@@ -14,11 +14,10 @@ scope:
   - pull requests
   - diffs
   - brownfield
-version: 2
-recommended-stage: before merging when project artifacts must not be run
+recommended-stage: first pass before merging, or when project artifacts must not be run
 ---
 
-# Code Review v2
+# Code Review Quick
 
 ## Context
 

@@ -280,6 +280,7 @@ second copy of the prompt).
 | Ground factual answers in cited sources, uncertainty, and contradicting evidence                        | `prompts/sources-please.md`                                      | —                                                               |
 | Sanity-check a conversation for unsupported claims, contradictions, sycophancy, and overconfidence      | `prompts/verify.md`                                              | —                                                               |
 | Check a stated model by solving independently, then naming its errors and gaps                          | `prompts/correct-me-if-i-am-wrong.md`                            | —                                                               |
+| Review a branch read-only in one quick pass for concrete pre-merge risks                                | `prompts/code-review-quick.md`                                   | [Focused reviewers](#focused-reviewers)                         |
 | Audit a branch for real correctness bugs, read-only or fixing clear ones                                | `prompts/code-review-correctness.md`                             | [Focused reviewers](#focused-reviewers)                         |
 | Review a branch read-only for time, memory, and other resource costs with their tradeoffs               | `prompts/code-review-performance.md`                             | [Focused reviewers](#focused-reviewers)                         |
 | Review a branch read-only for tech debt that makes future changes harder                                | `prompts/code-review-maintainability.md`                         | [Focused reviewers](#focused-reviewers)                         |
@@ -401,7 +402,13 @@ skill starts it. When pasting a prompt, ask for the mode explicitly.
 The maintainability reviewer proposes a redesign, with migration steps, when local fixes would only
 treat symptoms of one root cause.
 
-These reviewers replace `prompts/archived/code-review.md`, `prompts/archived/code-review-v2.md`, and
+For a cheap first pass across all lenses, use `prompts/code-review-quick.md` (skill
+`code-review-quick`). It never runs project code and returns findings from static evidence only; in
+a test on a seeded branch it found the same correctness bugs as the correctness reviewer at about
+half the time, but without reproducing them, and it underrated a security finding. Follow up with
+the focused reviewers where depth matters.
+
+The focused reviewers replace `prompts/archived/code-review.md` and
 `prompts/archived/maintainability-review.md`.
 
 ## Explain Code Change to Public
