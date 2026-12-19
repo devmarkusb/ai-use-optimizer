@@ -23,6 +23,7 @@ where helpful. Licensed under the [MIT License](./LICENSE).
 - [Prompt Architect](#prompt-architect)
 - [Interview Me](#interview-me)
 - [Focused reviewers](#focused-reviewers)
+- [Explain Code](#explain-code)
 - [Explain Code Change to Public](#explain-code-change-to-public)
 - [AI Repo Setup](#ai-repo-setup)
 
@@ -266,44 +267,40 @@ inventory omits skill contents, link targets, and absolute paths.
 Pick by goal; paste the prompt file. **More** links to short README notes when they exist (not a
 second copy of the prompt).
 
-| You want to…                                                                                            | Prompt                                                           | More                                                            |
-| ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------- |
-| Improve wording before you send a request                                                               | `prompts/prompt-architect.system.md`                             | [Prompt Architect](#prompt-architect)                           |
-| Bring a raw new prompt into this repo's style without bloating it                                       | `prompts/prompt-style-fit.md`                                    | [Prompt Style Fit](#prompt-style-fit)                           |
-| Pause an uncertain agent and run dependency-aware clarification rounds                                  | `prompts/interview-me.md`                                        | [Interview Me](#interview-me)                                   |
-| Rethink a hard problem via multiple formal representations                                              | `prompts/find-the-right-representation.md`                       | —                                                               |
-| Solve a difficult problem systematically with Polya-style heuristics                                    | `prompts/how-to-solve-it.md`                                     | —                                                               |
-| Shorten scoped prose or code (one file/selection) without changing meaning or behavior                  | `prompts/shorten-and-simplify.md`                                | —                                                               |
-| Re-explain confusing material from the likely missing prerequisite idea                                 | `prompts/dont-understand.md`                                     | —                                                               |
-| Build and verify a purpose-scoped mental model of unfamiliar material                                   | `prompts/help-me-learn.md`                                       | —                                                               |
-| Audit an AI agent session's visible context, tools, and context boundaries                              | `prompts/agent-info.md`                                          | —                                                               |
-| Ground factual answers in cited sources, uncertainty, and contradicting evidence                        | `prompts/sources-please.md`                                      | —                                                               |
-| Sanity-check a conversation for unsupported claims, contradictions, sycophancy, and overconfidence      | `prompts/verify.md`                                              | —                                                               |
-| Check a stated model by solving independently, then naming its errors and gaps                          | `prompts/correct-me-if-i-am-wrong.md`                            | —                                                               |
-| Review a branch read-only in one quick pass for concrete pre-merge risks                                | `prompts/code-review-quick.md`                                   | [Focused reviewers](#focused-reviewers)                         |
-| Audit a branch for real correctness bugs, read-only or fixing clear ones                                | `prompts/code-review-correctness.md`                             | [Focused reviewers](#focused-reviewers)                         |
-| Review a branch read-only for time, memory, and other resource costs with their tradeoffs               | `prompts/code-review-performance.md`                             | [Focused reviewers](#focused-reviewers)                         |
-| Review a branch read-only for tech debt that makes future changes harder                                | `prompts/code-review-maintainability.md`                         | [Focused reviewers](#focused-reviewers)                         |
-| Review a branch read-only for exploitable weaknesses, each with its attack path                         | `prompts/code-review-security.md`                                | [Focused reviewers](#focused-reviewers)                         |
-| Understand what a pull request changes, why it exists, and how it is used without implementation detail | `prompts/explain-pull-request.md`                                | —                                                               |
-| Explain a code subtree at a quick intuition level                                                       | `prompts/explain-code-level-1.md`                                | —                                                               |
-| Explain code as an architectural mental model                                                           | `prompts/explain-code-level-2.md`                                | —                                                               |
-| Explain subsystem behavior through lifecycle, mutation, failure, and dependency views                   | `prompts/explain-code-level-3.md`                                | —                                                               |
-| Review code architecture for contracts, flows, risks, and unknown boundaries                            | `prompts/explain-code-level-4.md`                                | —                                                               |
-| Write a public walkthrough of a branch and record simplifications found while explaining                | `prompts/explain-code-change-to-public.md`                       | [Explain Code Change to Public](#explain-code-change-to-public) |
-| Add or normalize agent config in an existing repo (`AGENTS.md`, Cursor rules, Claude Code, MCP)         | `prompts/ai-repo-setup.md`                                       | [AI Repo Setup](#ai-repo-setup)                                 |
-| Audit, triage, and safely sync local AI agent providers (MCP, hooks, symlinks, instructions)            | `prompts/sync-local-agents.md`                                   | [Local agent provider audit](#local-agent-provider-audit)       |
-| Bootstrap a new codebase from an empty or nearly empty repo                                             | `prompts/project-start.md`                                       | —                                                               |
-| Communicate through you as a neutral intermediary between two conflicting parties                       | `prompts/conflict-mediation.md`                                  | —                                                               |
-| Sweep and merge green PRs, triage blockers, and update or fix selected PRs across repositories          | `prompts/maintain-my-ci-runs.md`                                 | —                                                               |
-| Diagnose and fix failing CI runs on default branches across repositories                                | `prompts/fix-my-failing-ci-runs.md`                              | —                                                               |
-| Resolve an in-progress git merge or rebase conflict with minimal, verified changes                      | `prompts/resolve-merge-conflicts.md`                             | —                                                               |
-| Trim a messy diff to the smallest coherent patch that still achieves the intended change                | `prompts/cleanup-code-changes.md`                                | —                                                               |
-| Diagnose whether a large implementation can be replaced by a smaller coherent design                    | `prompts/simplify-large-code-changes.md`                         | —                                                               |
-| Find accidental complexity in a large repository or changeset by separating independent concerns        | `prompts/simplify-large-code-changes-inspired-by-6-questions.md` | —                                                               |
-| Plan a large uncertain effort as a map of decision tickets before execution                             | `prompts/wayfinder.md`                                           | —                                                               |
-| Run an unattended overnight investigation and get a dense morning report                                | `prompts/overnight-sleep.md`                                     | —                                                               |
-| Act as orchestrator only: delegate subtasks to subagents and assemble their results                     | `prompts/orchestration-mode.md`                                  | —                                                               |
+| You want to…                                                                                                | Prompt                                                           | More                                                            |
+| ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------- |
+| Improve wording before you send a request                                                                   | `prompts/prompt-architect.system.md`                             | [Prompt Architect](#prompt-architect)                           |
+| Bring a raw new prompt into this repo's style without bloating it                                           | `prompts/prompt-style-fit.md`                                    | [Prompt Style Fit](#prompt-style-fit)                           |
+| Pause an uncertain agent and run dependency-aware clarification rounds                                      | `prompts/interview-me.md`                                        | [Interview Me](#interview-me)                                   |
+| Rethink a hard problem via multiple formal representations                                                  | `prompts/find-the-right-representation.md`                       | —                                                               |
+| Solve a difficult problem systematically with Polya-style heuristics                                        | `prompts/how-to-solve-it.md`                                     | —                                                               |
+| Shorten scoped prose or code (one file/selection) without changing meaning or behavior                      | `prompts/shorten-and-simplify.md`                                | —                                                               |
+| Re-explain confusing material from the likely missing prerequisite idea                                     | `prompts/dont-understand.md`                                     | —                                                               |
+| Build and verify a purpose-scoped mental model of unfamiliar material                                       | `prompts/help-me-learn.md`                                       | —                                                               |
+| Audit an AI agent session's visible context, tools, and context boundaries                                  | `prompts/agent-info.md`                                          | —                                                               |
+| Ground factual answers in cited sources, uncertainty, and contradicting evidence                            | `prompts/sources-please.md`                                      | —                                                               |
+| Sanity-check a conversation for unsupported claims, contradictions, sycophancy, and overconfidence          | `prompts/verify.md`                                              | —                                                               |
+| Check a stated model by solving independently, then naming its errors and gaps                              | `prompts/correct-me-if-i-am-wrong.md`                            | —                                                               |
+| Review a branch read-only in one quick pass for concrete pre-merge risks                                    | `prompts/code-review-quick.md`                                   | [Focused reviewers](#focused-reviewers)                         |
+| Audit a branch for real correctness bugs, read-only or fixing clear ones                                    | `prompts/code-review-correctness.md`                             | [Focused reviewers](#focused-reviewers)                         |
+| Review a branch read-only for time, memory, and other resource costs with their tradeoffs                   | `prompts/code-review-performance.md`                             | [Focused reviewers](#focused-reviewers)                         |
+| Review a branch read-only for tech debt that makes future changes harder                                    | `prompts/code-review-maintainability.md`                         | [Focused reviewers](#focused-reviewers)                         |
+| Review a branch read-only for exploitable weaknesses, each with its attack path                             | `prompts/code-review-security.md`                                | [Focused reviewers](#focused-reviewers)                         |
+| Understand unfamiliar code or a pull request: short overview, then answer my questions until I can judge it | `prompts/explain-code.md`                                        | [Explain Code](#explain-code)                                   |
+| Write a public walkthrough of a branch and record simplifications found while explaining                    | `prompts/explain-code-change-to-public.md`                       | [Explain Code Change to Public](#explain-code-change-to-public) |
+| Add or normalize agent config in an existing repo (`AGENTS.md`, Cursor rules, Claude Code, MCP)             | `prompts/ai-repo-setup.md`                                       | [AI Repo Setup](#ai-repo-setup)                                 |
+| Audit, triage, and safely sync local AI agent providers (MCP, hooks, symlinks, instructions)                | `prompts/sync-local-agents.md`                                   | [Local agent provider audit](#local-agent-provider-audit)       |
+| Bootstrap a new codebase from an empty or nearly empty repo                                                 | `prompts/project-start.md`                                       | —                                                               |
+| Communicate through you as a neutral intermediary between two conflicting parties                           | `prompts/conflict-mediation.md`                                  | —                                                               |
+| Sweep and merge green PRs, triage blockers, and update or fix selected PRs across repositories              | `prompts/maintain-my-ci-runs.md`                                 | —                                                               |
+| Diagnose and fix failing CI runs on default branches across repositories                                    | `prompts/fix-my-failing-ci-runs.md`                              | —                                                               |
+| Resolve an in-progress git merge or rebase conflict with minimal, verified changes                          | `prompts/resolve-merge-conflicts.md`                             | —                                                               |
+| Trim a messy diff to the smallest coherent patch that still achieves the intended change                    | `prompts/cleanup-code-changes.md`                                | —                                                               |
+| Diagnose whether a large implementation can be replaced by a smaller coherent design                        | `prompts/simplify-large-code-changes.md`                         | —                                                               |
+| Find accidental complexity in a large repository or changeset by separating independent concerns            | `prompts/simplify-large-code-changes-inspired-by-6-questions.md` | —                                                               |
+| Plan a large uncertain effort as a map of decision tickets before execution                                 | `prompts/wayfinder.md`                                           | —                                                               |
+| Run an unattended overnight investigation and get a dense morning report                                    | `prompts/overnight-sleep.md`                                     | —                                                               |
+| Act as orchestrator only: delegate subtasks to subagents and assemble their results                         | `prompts/orchestration-mode.md`                                  | —                                                               |
 
 Greenfield: run `prompts/project-start.md` first; use `prompts/ai-repo-setup.md` after the repo has
 real tooling. Architect shapes *prompts*; Interview Me pauses an active agent to extract missing
@@ -411,6 +408,24 @@ the focused reviewers where depth matters.
 The focused reviewers replace `prompts/archived/code-review.md` and
 `prompts/archived/maintainability-review.md`.
 
+## Explain Code
+
+`prompts/explain-code.md` (skill `explain-code`) explains a file, directory, diff, branch, or pull
+request to you. It starts with a short plain-language overview (what the code is for, how it works,
+the one connection that makes it make sense, what it could not check) and 4-7 numbered questions you
+might ask next. Then it answers your questions, by number or in your own words, one gap at a time
+and with `path:line` evidence, until you can judge the code: not needed, wrong, sufficient, or good.
+
+**Use** when you need to understand code or a change well enough to decide about it. **Skip** for a
+public walkthrough ([Explain Code Change to Public](#explain-code-change-to-public)), for a bug hunt
+([Focused reviewers](#focused-reviewers)), or for non-code material ([Help Me Learn](#tools),
+[Don't Understand](#tools)).
+
+It replaces the archived `prompts/archived/explain-code-level-1.md` to
+`prompts/archived/explain-code-level-4.md` and `prompts/archived/explain-pull-request.md`. Their
+fixed formats made you pick a depth before you knew what you were missing; their lenses (lifecycle,
+ownership, failure, and so on) now feed the suggested questions.
+
 ## Explain Code Change to Public
 
 `prompts/explain-code-change-to-public.md` writes a public walkthrough of a branch **as it currently
@@ -419,8 +434,8 @@ separately, and add planning docs for substantial High or Medium confidence find
 implement those simplifications in the same pass.
 
 **Use** when outsiders (or future you) should understand a branch, and you want explanation to
-surface accidental complexity. **Skip** for subtree explanation without a public walkthrough
-([Explain Code Level 1–4](#tools)), PR review ([Code Review](#tools)), or a dedicated "is this
+surface accidental complexity. **Skip** for explaining code to yourself
+([Explain Code](#explain-code)), PR review ([Code Review](#tools)), or a dedicated "is this
 overbuilt?" redesign diagnosis ([Simplify Large Code Changes](#tools)).
 
 ## AI Repo Setup
