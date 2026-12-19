@@ -22,6 +22,7 @@ where helpful. Licensed under the [MIT License](./LICENSE).
 - [Prompt Style Fit](#prompt-style-fit)
 - [Prompt Architect](#prompt-architect)
 - [Interview Me](#interview-me)
+- [Focused reviewers](#focused-reviewers)
 - [Explain Code Change to Public](#explain-code-change-to-public)
 - [AI Repo Setup](#ai-repo-setup)
 
@@ -211,8 +212,9 @@ prompt from this checkout when installed as a symlink.
 The [`resolve-merge-conflicts` skill](skills/resolve-merge-conflicts/SKILL.md) loads the workflow
 from `prompts/resolve-merge-conflicts.md` in the same way.
 
-The [`code-review-v2` skill](skills/code-review-v2/SKILL.md) and
-[`interview-me` skill](skills/interview-me/SKILL.md) use the same setup.
+The [`code-review-v2` skill](skills/code-review-v2/SKILL.md),
+[`interview-me` skill](skills/interview-me/SKILL.md), and the
+[focused reviewer skills](#focused-reviewers) use the same setup.
 
 Prefer Anthropic's
 [`skill-creator`](https://github.com/anthropics/skills/tree/main/skills/skill-creator) when creating
@@ -279,10 +281,11 @@ second copy of the prompt).
 | Ground factual answers in cited sources, uncertainty, and contradicting evidence                        | `prompts/sources-please.md`                                      | —                                                               |
 | Sanity-check a conversation for unsupported claims, contradictions, sycophancy, and overconfidence      | `prompts/verify.md`                                              | —                                                               |
 | Check a stated model by solving independently, then naming its errors and gaps                          | `prompts/correct-me-if-i-am-wrong.md`                            | —                                                               |
-| Audit an AI-developed branch for real correctness bugs and fix clear ones                               | `prompts/fix-bugs.md`                                            | —                                                               |
+| Audit a branch for real correctness bugs, read-only or fixing clear ones                                | `prompts/code-review-correctness.md`                             | [Focused reviewers](#focused-reviewers)                         |
+| Review a branch read-only for time, memory, and other resource costs with their tradeoffs               | `prompts/code-review-performance.md`                             | [Focused reviewers](#focused-reviewers)                         |
+| Review a branch read-only for tech debt that makes future changes harder                                | `prompts/code-review-maintainability.md`                         | [Focused reviewers](#focused-reviewers)                         |
 | Review a branch PR for bugs, intent, comment fixes, repo-fit, and adversarial defense                   | `prompts/code-review.md`                                         | —                                                               |
 | Review a branch PR read-only for concrete pre-merge risks and adversarial challenges                    | `prompts/code-review-v2.md`                                      | —                                                               |
-| Find functions or types named after their users or with multiple responsibilities                       | `prompts/maintainability-review.md`                              | —                                                               |
 | Understand what a pull request changes, why it exists, and how it is used without implementation detail | `prompts/explain-pull-request.md`                                | —                                                               |
 | Explain a code subtree at a quick intuition level                                                       | `prompts/explain-code-level-1.md`                                | —                                                               |
 | Explain code as an architectural mental model                                                           | `prompts/explain-code-level-2.md`                                | —                                                               |
@@ -376,6 +379,25 @@ Paste the file into the active agent session after your challenge, for example: 
 confident? This took a long time. If you are missing context or have open questions, ask me now."
 Answer each round until the agent says shared understanding is reached, then confirm before asking
 it to continue.
+
+## Focused reviewers
+
+Three reviewers each examine the current branch through one lens, so their findings do not overlap:
+
+| Lens            | Prompt                                   | Skill                         | Each finding names       |
+| --------------- | ---------------------------------------- | ----------------------------- | ------------------------ |
+| Correctness     | `prompts/code-review-correctness.md`     | `code-review-correctness`     | a counterexample         |
+| Performance     | `prompts/code-review-performance.md`     | `code-review-performance`     | a workload and its cost  |
+| Maintainability | `prompts/code-review-maintainability.md` | `code-review-maintainability` | a future change scenario |
+
+All three are read-only by default and use the same `C1`/`H1`/`M1`/`L1` finding IDs as
+`prompts/code-review-v2.md`, so their reports can be merged. Unlike `code-review-v2`, they may run
+existing tests, builds, and benchmarks; tell them not to when the branch must not be executed.
+
+The correctness prompt also has a fix mode that edits code and adds regression tests. The `fix-bugs`
+skill starts it in fix mode; when pasting the prompt, ask for fix mode explicitly.
+
+The maintainability reviewer replaces the narrower `prompts/archived/maintainability-review.md`.
 
 ## Explain Code Change to Public
 
