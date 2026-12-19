@@ -411,10 +411,11 @@ The focused reviewers replace `prompts/archived/code-review.md` and
 ## Explain Code
 
 `prompts/explain-code.md` (skill `explain-code`) explains a file, directory, diff, branch, or pull
-request to you. It starts with a short plain-language overview (what the code is for, how it works,
-the one connection that makes it make sense, what it could not check) and 4-7 numbered questions you
-might ask next. Then it answers your questions, by number or in your own words, one gap at a time
-and with `path:line` evidence, until you can judge the code: not needed, wrong, sufficient, or good.
+request to you. It starts with a short plain-language overview (what the code is for and, for a
+change, why it exists, labeled as a guess when nothing states it; how it works; the one connection
+that makes it make sense; what it could not check) and 4-7 numbered questions you might ask next.
+Then it answers your questions, by number or in your own words, one gap at a time and with
+`path:line` evidence, until you can judge the code: not needed, wrong, sufficient, or good.
 
 **Use** when you need to understand code or a change well enough to decide about it. **Skip** for a
 public walkthrough ([Explain Code Change to Public](#explain-code-change-to-public)), for a bug hunt
@@ -433,10 +434,15 @@ exists**. Explaining is also a design review: record hard-to-explain implementat
 separately, and add planning docs for substantial High or Medium confidence findings. Do not
 implement those simplifications in the same pass.
 
-**Use** when outsiders (or future you) should understand a branch, and you want explanation to
-surface accidental complexity. **Skip** for explaining code to yourself
-([Explain Code](#explain-code)), PR review ([Code Review](#tools)), or a dedicated "is this
-overbuilt?" redesign diagnosis ([Simplify Large Code Changes](#tools)).
+The difference from [Explain Code](#explain-code) is the output, not the reader. Both suit code you
+did not write, including code an agent wrote. Explain Code is a conversation you steer and leaves
+nothing behind; this prompt writes documents that someone, including you later, reads without the
+agent.
+
+**Use** when a branch needs a written walkthrough, and you want explanation to surface accidental
+complexity. **Skip** for understanding code by asking questions ([Explain Code](#explain-code)), PR
+review ([Code Review](#tools)), or a dedicated "is this overbuilt?" redesign diagnosis
+([Simplify Large Code Changes](#tools)).
 
 ## AI Repo Setup
 

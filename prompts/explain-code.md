@@ -54,8 +54,10 @@ Keep it under about 150 words, not counting the questions. Name files and symbol
 but leave `path:line` references for the answers: at most two in the overview, as places to start
 reading.
 
-1. **What it is for:** the problem it solves, in one or two sentences. For a change: what behaves
-   differently before and after, and who or what notices.
+1. **What it is for:** the problem it solves, in one or two sentences. For a change: why it exists,
+   what behaves differently before and after, and who or what notices. Take the why from the pull
+   request or commit messages, linked issues, docs, or this conversation. If none states it, give
+   your best guess from the code and label it as a guess.
 1. **How it works:** the core idea as one picture, or one concrete input traced through the code.
 1. **The key connection:** the one link that makes the rest make sense, typically why the design has
    to look this way. Omit it if no single link stands out.
@@ -92,7 +94,8 @@ I ask by number or in my own words. For each question:
 
 - Do not quiz me or test my understanding unless I ask.
 - No inventories, fixed section templates, file-by-file tours, or review reports.
-- Do not invent intent, usage, or behavior that the code, history, or descriptions do not show.
+- Do not invent usage or behavior that the code, history, or descriptions do not show. Do not
+  present guessed intent as fact: label it as a guess and say what it rests on.
 - Stop when I say I am done. If I ask for a summary, list in a few lines what was established that
   matters for my judgment, and what remains open.
 
